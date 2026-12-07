@@ -36,6 +36,26 @@
   const fields = $derived(
     inspectorSelection((session.draftTrack ?? session.track)?.keyframes ?? [], session.selection)
   );
+  const selectedChannels = $derived.by(() => {
+    const track = session.draftTrack ?? session.track;
+    const ids = new Set(
+      (track?.keyframes ?? [])
+        .filter((key: Keyframe) => session.selection.includes(key.id))
+        .map((key: Keyframe) => key.channelId)
+    );
+    return [...ids]
+      .map((id) => session.channels.find((item: Channel) => item.id === id))
+      .filter((item): item is Channel => Boolean(item));
+  });
+  let confirmDelete = $state(false);
+  const selectionKey = $derived(session.selection.join('\0'));
+  $effect(() => {
+    selectionKey;
+    confirmDelete = false;
+  });
+  const kelvinOnly = $derived(
+    fields?.mode.kind === 'uniform' && fields.mode.value === 'COLOR_TEMPERATURE' && session.kelvinOn
+  );
 
   /** A focused field/continuous gesture is one authored action, with Escape rollback. */
   function transactionalField(node: HTMLInputElement) {
@@ -217,9 +237,21 @@
     <h2>
       {session.selection.length > 1 ? `${session.selection.length} selected keyframes` : 'Keyframe'}
     </h2>
+    <p class="lane-identity">
+      {#if selectedChannels.length === 1}
+        {positionLabel(selectedChannels[0].spatialHint)}
+      {:else if selectedChannels.length > 1}
+        Multiple lanes
+      {:else if channel}
+        {positionLabel(channel.spatialHint)}
+      {/if}
+    </p>
     {#if fields.count > 1}
       <p aria-label="Selected time span">{format(fields.startMs!)} – {format(fields.endMs!)}</p>
-      <p>Blank fields indicate mixed values. Editing a field changes only that property.</p>
+      <p>
+        The time shown is the primary keyframe. Blank fields are mixed; editing one changes only
+        that property.
+      </p>
     {/if}
     <div id="property-draft-error">
       {#if session.propertyDraftError}<p class="error" role="alert">
@@ -230,90 +262,116 @@
     {#if session.kelvinError}<p class="error" role="alert">{session.kelvinError}</p>{/if}
     <label
       >Time <input
+        class="time-field"
         aria-label="Keyframe time"
         use:transactionalField
-        value={fields.count === 1 ? format(selected.timestampMs) : ''}
+        value={format(selected.timestampMs)}
         disabled={fields.count !== 1}
         placeholder="Multiple times"
-        title={fields.count !== 1 ? 'Exact time is editable for one keyframe at a time' : ''}
+        title={fields.count !== 1
+          ? 'Primary keyframe time. Exact time is editable for one keyframe at a time.'
+          : 'Keyframe time as hh:mm:ss.mmm'}
         onchange={(event) =>
           session.setKeyframeTime((event.currentTarget as HTMLInputElement).value)}
       /></label
     >
+    {#if fields.count === 1 && Math.abs(Math.round(session.playheadMs) - selected.timestampMs) >= 1}
+      <p class="playhead-gap">
+        Playhead is at {format(session.playheadMs)}
+        <button
+          type="button"
+          onclick={() => {
+            session.seek(selected.timestampMs);
+            session.revealNavigationPosition(selected.timestampMs);
+          }}>Jump playhead here</button
+        >
+      </p>
+    {/if}
     {#if fields.hex.kind === 'mixed'}
       <p>Mixed colors — choose a color to replace all selected colors.</p>
     {/if}
-    <label
-      >{fields.hex.kind === 'mixed' ? 'Replace color' : 'Color'}
-      <input
-        type="color"
-        aria-label="Color"
-        use:transactionalField
-        value={'#' +
-          [selected.color.r, selected.color.g, selected.color.b]
-            .map((x) => x.toString(16).padStart(2, '0'))
-            .join('')}
-        oninput={(event) =>
-          session.setHex((event.currentTarget as HTMLInputElement).value.slice(1))}
-      /></label
-    >
-    <label
-      >Hex <input
-        aria-label="Hex"
-        use:transactionalField
-        value={display(fields.hex)}
-        placeholder="Mixed"
-        oninput={(event) => session.setHex((event.currentTarget as HTMLInputElement).value)}
-      /></label
-    >
-    <div class="rgb-fields" aria-label="RGB color">
-      {#each ['r', 'g', 'b'] as const as component}
-        <label
-          >{component.toUpperCase()}
-          <input
-            type="number"
-            min="0"
-            max="255"
-            aria-label={component.toUpperCase()}
-            use:transactionalField
-            value={display(
-              component === 'r' ? fields.red : component === 'g' ? fields.green : fields.blue
-            )}
-            placeholder="Mixed"
-            oninput={(event) =>
-              setColorComponent(component, (event.currentTarget as HTMLInputElement).value)}
-          /></label
-        >
-      {/each}
+    <div class="color-mode">
+      <span class="color-legend">Color</span>
+      <label
+        ><input
+          type="radio"
+          name="color-mode"
+          checked={fields.mode.kind === 'uniform' && fields.mode.value === 'RGB'}
+          onchange={() => {
+            session.setKelvinMode(false);
+            session.setHex(
+              [selected.color.r, selected.color.g, selected.color.b]
+                .map((part) => part.toString(16).padStart(2, '0'))
+                .join('')
+            );
+          }}
+        /> RGB</label
+      >
+      <label
+        ><input
+          type="radio"
+          name="color-mode"
+          checked={fields.mode.kind === 'uniform' && fields.mode.value === 'COLOR_TEMPERATURE'}
+          onchange={() => {
+            session.setKelvinMode(true);
+            session.setKelvinValue(
+              fields.kelvin.kind === 'uniform' ? String(fields.kelvin.value || 2700) : '2700'
+            );
+          }}
+        /> Kelvin</label
+      >
     </div>
-    <label
-      ><input
-        type="radio"
-        name="color-mode"
-        checked={fields.mode.kind === 'uniform' && fields.mode.value === 'RGB'}
-        onchange={() => {
-          session.setKelvinMode(false);
-          session.setHex(
+    {#if !kelvinOnly}
+      <label
+        >{fields.hex.kind === 'mixed' ? 'Replace color' : 'Swatch'}
+        <input
+          type="color"
+          aria-label="Color"
+          use:transactionalField
+          value={'#' +
             [selected.color.r, selected.color.g, selected.color.b]
-              .map((part) => part.toString(16).padStart(2, '0'))
-              .join('')
-          );
-        }}
-      /> RGB</label
-    >
-    <label
-      ><input
-        type="radio"
-        name="color-mode"
-        checked={fields.mode.kind === 'uniform' && fields.mode.value === 'COLOR_TEMPERATURE'}
-        onchange={() => {
-          session.setKelvinMode(true);
-          session.setKelvinValue(
-            fields.kelvin.kind === 'uniform' ? String(fields.kelvin.value || 2700) : '2700'
-          );
-        }}
-      /> Kelvin</label
-    >
+              .map((x) => x.toString(16).padStart(2, '0'))
+              .join('')}
+          oninput={(event) =>
+            session.setHex((event.currentTarget as HTMLInputElement).value.slice(1))}
+        /></label
+      >
+      <label
+        >Hex <input
+          aria-label="Hex"
+          use:transactionalField
+          value={display(fields.hex)}
+          placeholder="Mixed"
+          oninput={(event) => session.setHex((event.currentTarget as HTMLInputElement).value)}
+        /></label
+      >
+      <div class="rgb-fields" aria-label="RGB color">
+        {#each ['r', 'g', 'b'] as const as component}
+          <label
+            >{component.toUpperCase()}
+            <input
+              type="number"
+              min="0"
+              max="255"
+              aria-label={component.toUpperCase()}
+              use:transactionalField
+              value={display(
+                component === 'r' ? fields.red : component === 'g' ? fields.green : fields.blue
+              )}
+              placeholder="Mixed"
+              oninput={(event) =>
+                setColorComponent(component, (event.currentTarget as HTMLInputElement).value)}
+            /></label
+          >
+        {/each}
+      </div>
+    {:else}
+      <p class="kelvin-preview" aria-hidden="true">
+        <i style={`background:rgb(${selected.color.r},${selected.color.g},${selected.color.b})`}
+        ></i>
+        Temperature preview
+      </p>
+    {/if}
     {#if fields.mode.kind === 'mixed'}<p role="status">Mixed RGB and Kelvin modes</p>{/if}
     {#if session.kelvinOn || fields.mode.kind === 'mixed'}
       <label
@@ -339,7 +397,6 @@
           : ''}
       onclick={onPickSource}>Pick color from movie</button
     >
-    {#if !session.historyColors.length}<p>No recent colors yet.</p>{/if}
     <div class="history-swatches" aria-label="Recent colors">
       {#each session.historyColors as color, index (index)}
         <button
@@ -372,8 +429,9 @@
       /></label
     >
     <label
-      >Incoming fade <select
+      >Fade <select
         aria-label="Fade type"
+        title="Linear fades arrive at the keyframe time. Hold keeps the previous color until then."
         value={display(fields.interpolation)}
         onchange={(event) =>
           session.setInterpolation(
@@ -385,8 +443,9 @@
       ></label
     >
     <label
-      >Incoming duration <input
+      >Length <input
         aria-label="Fade length"
+        title="Incoming fade length in milliseconds"
         use:transactionalField
         type="number"
         min="0"
@@ -396,17 +455,50 @@
       /> ms</label
     >
     {#if fields.count === 1 && selected.interpolation === 'LINEAR'}
-      <p>
-        Incoming fade: {format(Math.max(0, selected.timestampMs - selected.transitionMs))} → {format(
-          selected.timestampMs
-        )} (arrival)
+      <p class="fade-note">
+        Arrives at {format(selected.timestampMs)}, starting {format(
+          Math.max(0, selected.timestampMs - selected.transitionMs)
+        )}
       </p>
     {/if}
-    <p>Linear fades arrive at the keyframe time. Hold keeps the previous state until arrival.</p>
-    <p>
-      Power: {fields.powerOn.kind === 'uniform' ? (fields.powerOn.value ? 'On' : 'Off') : 'Mixed'}
-    </p>
-    <button class="danger" onclick={() => session.deleteSelection()}>Delete</button>
+    <label class="power-field">
+      Power
+      <span class="power-control">
+        <input
+          type="checkbox"
+          aria-label="Power"
+          checked={fields.powerOn.kind === 'uniform' && fields.powerOn.value}
+          onchange={(event) => session.setPower((event.currentTarget as HTMLInputElement).checked)}
+        />
+        <span
+          >{fields.powerOn.kind === 'mixed'
+            ? 'Mixed'
+            : fields.powerOn.kind === 'uniform' && fields.powerOn.value
+              ? 'On'
+              : 'Off'}</span
+        >
+      </span>
+    </label>
+    <div class="inspector-actions">
+      {#if confirmDelete}
+        <p>
+          Delete {fields.count === 1 ? 'this keyframe' : 'these keyframes'}? Undo puts them back.
+        </p>
+        <button
+          type="button"
+          class="danger"
+          onclick={() => {
+            confirmDelete = false;
+            session.deleteSelection();
+          }}>Delete keyframe</button
+        >
+        <button type="button" onclick={() => (confirmDelete = false)}>Cancel</button>
+      {:else}
+        <button type="button" class="danger" onclick={() => (confirmDelete = true)}
+          >Delete keyframe</button
+        >
+      {/if}
+    </div>
   {:else if session.activeChannelId}
     <h2>{channel?.displayName}</h2>
     {#if channel}
@@ -572,5 +664,66 @@
   }
   .rgb-fields input {
     width: 100%;
+  }
+  .lane-identity {
+    margin-top: 0;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .time-field {
+    font-family: var(--font-mono);
+  }
+  .playhead-gap,
+  .fade-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .color-mode {
+    border: 0;
+    margin: 8px 0 0;
+    padding: 0;
+  }
+  .color-legend {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  .kelvin-preview {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .kelvin-preview i {
+    width: 28px;
+    height: 16px;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+  }
+  .power-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .power-control input {
+    width: 16px;
+    min-height: 16px;
+    accent-color: var(--accent);
+  }
+  .inspector-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .inspector-actions p {
+    flex-basis: 100%;
+    margin-top: 0;
   }
 </style>

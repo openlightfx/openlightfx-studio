@@ -1015,7 +1015,7 @@ requirement(
     await page.locator('.lane-canvas').first().focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: 'Keyframe', exact: true })).toBeVisible();
-    await expect(page.getByLabel('Keyframe time')).toHaveValue('00:01.000');
+    await expect(page.getByLabel('Keyframe time')).toHaveValue('00:00:01.000');
     await expect(page.getByRole('button', { name: /Left keyframe at/ })).toHaveCount(1);
   }
 );

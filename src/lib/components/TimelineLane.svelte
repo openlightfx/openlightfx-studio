@@ -68,7 +68,7 @@
     node.height = Math.ceil(40 * ratio);
     context.scale(ratio, ratio);
     context.clearRect(0, 0, viewWidth, 40);
-    context.globalAlpha = 0.3;
+    context.globalAlpha = 0.82;
     // Sample exactly the playback semantics, bounded by visible CSS pixels rather
     // than track length. This also handles Kelvin and interrupted incoming fades.
     let runStart = 0;
@@ -102,19 +102,24 @@
         !selection.has(point.id)
       )
         continue;
+      context.save();
       context.globalAlpha = 1;
       context.beginPath();
-      context.moveTo(x, 12);
-      context.lineTo(x + 7, 19);
-      context.lineTo(x, 26);
-      context.lineTo(x - 7, 19);
+      context.moveTo(x, 8);
+      context.lineTo(x + 8, 20);
+      context.lineTo(x, 32);
+      context.lineTo(x - 8, 20);
       context.closePath();
       context.fillStyle = `rgb(${point.color.r},${point.color.g},${point.color.b})`;
+      context.shadowColor = 'rgba(0,0,0,0.9)';
+      context.shadowBlur = 3;
       context.fill();
-      context.strokeStyle = selection.has(point.id) ? '#fff' : '#111';
-      context.lineWidth = 2;
+      context.shadowBlur = 0;
+      context.strokeStyle = selection.has(point.id) ? '#ffffff' : 'rgba(255,255,255,0.95)';
+      context.lineWidth = selection.has(point.id) ? 2.5 : 1.75;
       context.stroke();
-      context.globalAlpha = 0.3;
+      context.restore();
+      context.globalAlpha = 0.82;
       painted++;
     }
     node.dataset.visibleKeyframes = String(visible);

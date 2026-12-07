@@ -87,7 +87,7 @@ test('ED2-014 @browser marquee modifiers use the initial snapshot and every canc
   await startRectangle(page);
   await page.mouse.up();
   await page.keyboard.up('Control');
-  await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:08.000');
+  await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:08.000');
   await expect(page.getByRole('heading', { name: 'Keyframe', exact: true })).toBeVisible();
 
   await page.evaluate(() =>
@@ -115,7 +115,7 @@ test('ED2-014 @browser marquee modifiers use the initial snapshot and every canc
     await expect(page.getByRole('img', { name: 'Selection rectangle' })).toHaveCount(0);
     await expect(page.locator('body')).not.toHaveAttribute('data-editor-gesture', 'active');
     await page.mouse.up();
-    await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:08.000');
+    await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:08.000');
     expect(await editor.exportTrack()).toEqual(before);
   }
 });
@@ -135,7 +135,7 @@ test('ED2-016 @browser a live group draft preserves offsets, commits once, clamp
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x + 1000 * from.scale, from.y + 20, { steps: 5 });
-  await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:02.000');
+  await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:02.000');
   await expect(page.getByRole('heading', { name: '2 selected keyframes' })).toBeVisible();
   await expect(page.getByRole('status', { name: 'Editor feedback' })).toHaveText('Move +1000 ms');
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
@@ -168,7 +168,7 @@ test('ED2-016 @browser a live group draft preserves offsets, commits once, clamp
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(start.x + 10000 * start.scale, start.y, { steps: 3 });
-  await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:05.792');
+  await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:05.792');
   await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText('clamped');
   await page.keyboard.press('Escape');
   await page.mouse.up();

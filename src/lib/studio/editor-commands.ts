@@ -400,10 +400,13 @@ export function dispatchEditorCommand(
   if (command.scope === 'timeline' || command.scope === 'timeline-focused') {
     const target = context.target;
     const inTimeline = Boolean(target?.closest('.timeline'));
+    const inTransportNav =
+      Boolean(target?.closest('.transport')) &&
+      ['previous-keyframe', 'next-keyframe', 'movie-start', 'movie-end'].includes(command.id);
     const editorDefaultFocus =
       command.scope === 'timeline' &&
       (!target || target.tagName === 'BODY' || Boolean(target.matches('.editor')));
-    if (!inTimeline && !editorDefaultFocus) return false;
+    if (!inTimeline && !inTransportNav && !editorDefaultFocus) return false;
   }
   if (command.enabledReason?.(context)) {
     if (command.id === 'save') event.preventDefault();

@@ -317,7 +317,7 @@ requirement(
       await page.mouse.move(mark.x + mark.width / 2 - ruler.width / 10, mark.y + mark.height / 2, {
         steps: 4,
       });
-      await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:02.000');
+      await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:02.000');
     }
     const offReceiptStart = receipts().length;
     await startDrag();
