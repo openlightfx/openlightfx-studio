@@ -67,9 +67,12 @@ export class ActiveEditorPage {
       throw new Error(`${channelId} keyframe at ${authoredTimeMs} ms is outside the visible lane`);
 
     await this.page.mouse.click(canvasBounds.x + canvasX, canvasBounds.y + canvasBounds.height / 2);
-    await expect(this.page.getByLabel('Keyframe time', { exact: true })).toHaveValue(
-      formatElapsed(authoredTimeMs)
-    );
+    await expect(
+      this.page.getByRole('button', {
+        name: `${CHANNEL_LABELS[channelId]} keyframe at ${formatElapsed(authoredTimeMs)}`,
+        exact: true,
+      })
+    ).toHaveAttribute('aria-pressed', 'true');
   }
 
   async exportTrack(): Promise<Track> {

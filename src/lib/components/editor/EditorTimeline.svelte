@@ -178,6 +178,10 @@
       ? duration
       : Math.min(duration, Math.max(0, session.media?.proxy.encodedThroughMs ?? 0))
   );
+  // Lighting data remains editable even when there is no playable proxy.
+  const laneProcessedMs = $derived(
+    session.media?.proxy.state === 'building' ? proxyProcessedMs : duration
+  );
   const proxyProcessedWidth = $derived(proxyProcessedMs * session.pxPerMs);
   $effect(() => {
     const container = timelineContainer;
@@ -215,7 +219,9 @@
     labelWidth = context.measureText(longest).width;
   });
   const ticks = $derived.by(() => {
-    const left = timelineContainer?.scrollLeft ?? session.scrollX;
+    // Read the reactive scroll state rather than a DOM property so viewport
+    // tick generation updates reliably on every pan.
+    const left = session.scrollX;
     const start = (left - headerWidth) / session.pxPerMs;
     const end = (left + visibleWidth - headerWidth) / session.pxPerMs;
     return generateTimelineTicks(start, end, duration, session.pxPerMs, labelWidth);
@@ -927,8 +933,10 @@
       >
     </div>
   </div>
-  <EditorAuditionRange {session} />
-  <EditorMarkers {session} />
+  <div class="timeline-extras" role="group" aria-label="Additional timeline tools">
+    <EditorAuditionRange {session} />
+    <EditorMarkers {session} />
+  </div>
   <div
     class="timeline-scroll"
     role="region"
@@ -950,7 +958,7 @@
       aria-valuemin="0"
       aria-valuemax={duration}
       aria-valuenow={Math.round(session.playheadMs)}
-      aria-valuetext={`${format(Math.round(session.playheadMs))}; proxy processed through ${format(proxyProcessedMs)}`}
+      aria-valuetext={`${format(Math.round(session.playheadMs))}; ${session.media?.proxy.state === 'failed' ? 'proxy unavailable' : !session.media || session.media.proxy.state === 'missing' ? 'proxy not built' : `proxy processed through ${format(proxyProcessedMs)}`}`}
       tabindex="0"
       onpointerdown={(event) => {
         beginPan(event);
@@ -1178,7 +1186,7 @@
               ...channel.defaultColor,
               brightness: channel.defaultBrightness,
             })}
-            processedThroughMs={proxyProcessedMs}
+            processedThroughMs={laneProcessedMs}
             choose={(event, id) => chooseKeyframe(event, id)}
             begin={beginDiamond}
             beginBlank={(event) => beginLane(event, channel.id)}
@@ -1422,6 +1430,18 @@
   }
   .tools-hint {
     display: none;
+  }
+  .timeline-extras {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0 16px;
+    max-height: 120px;
+    overflow: auto;
+  }
+  .timeline-extras > :global(details[open]) {
+    flex-basis: 100%;
   }
   .timeline-tools {
     display: flex;

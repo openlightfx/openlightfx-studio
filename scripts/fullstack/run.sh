@@ -57,6 +57,21 @@ if [[ ! -f "$ZERO_DIR/clip-zero.mp4" ]]; then
     -t 120 -c:v libx264 -pix_fmt yuv420p -g 48 -sc_threshold 0 -c:a aac -shortest \
     "$ZERO_DIR/clip-zero.mp4"
 fi
+# A bounded growing proxy fixture: long enough to observe encoding, short enough
+# to finish in the lab even when the encoder runs at real-time speed.
+GROWING_DIR="$MEDIA/clip-growing"
+mkdir -p "$GROWING_DIR"
+if [[ ! -f "$GROWING_DIR/clip-growing.mp4" ]]; then
+  ffmpeg -y -hide_banner -loglevel error \
+    -f lavfi -i "color=c=black:s=160x90:r=24:d=45" \
+    -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=45" \
+    -t 45 -c:v libx264 -pix_fmt yuv420p -preset ultrafast -g 48 -sc_threshold 0 -c:a aac -shortest \
+    "$GROWING_DIR/clip-growing.mp4"
+fi
+cat > "$GROWING_DIR/movie.nfo" << 'EOF'
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<movie><title>clip-growing</title></movie>
+EOF
 LONG_DIR="$MEDIA/clip-long"
 mkdir -p "$LONG_DIR"
 if [[ ! -f "$LONG_DIR/clip-long.mp4" ]]; then

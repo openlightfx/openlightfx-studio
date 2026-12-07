@@ -1121,7 +1121,7 @@ requirement('FX-005 @unit L1 does not expose automatic channel generation', () =
   expect(l1ExposesAutomaticGeneration()).toBe(false);
 });
 
-requirement('TIME-013 @unit a marker is sidecar data and is not a protobuf field', () => {
+requirement('TIME-013 @unit a legacy marker is not written to the track or sidecar', () => {
   const decoded = decodeTrack(encodeTrack(track()));
   expect(JSON.stringify(decoded).includes('Intro')).toBe(false);
   const sidecar = sidecarDocument({
@@ -1131,7 +1131,7 @@ requirement('TIME-013 @unit a marker is sidecar data and is not a protobuf field
     sceneMarkers: [{ id: 'm1', timeMs: 1000, label: 'Intro', kind: 'manual' }],
     channelGroups: [],
   });
-  expect(sidecar.sceneMarkers[0].label).toBe('Intro');
+  expect(sidecar).not.toHaveProperty('sceneMarkers');
 });
 
 requirement('PREV-004 @unit a bulb maps to one channel and a channel may own several bulbs', () => {

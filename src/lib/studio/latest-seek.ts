@@ -14,8 +14,10 @@ export class LatestSeekScheduler {
 
   constructor(
     private readonly dispatch: (targetMs: number) => boolean,
-    private readonly requestFrame: AnimationFrameScheduler = requestAnimationFrame,
-    private readonly cancelFrame: AnimationFrameCanceler = cancelAnimationFrame
+    private readonly requestFrame: AnimationFrameScheduler = (callback) =>
+      globalThis.requestAnimationFrame(callback),
+    private readonly cancelFrame: AnimationFrameCanceler = (handle) =>
+      globalThis.cancelAnimationFrame(handle)
   ) {}
 
   request(targetMs: number, immediate = false): void {
@@ -30,6 +32,15 @@ export class LatestSeekScheduler {
     this.inFlight = false;
     this.inFlightTarget = null;
     this.schedule();
+  }
+
+  /** A native seek was aborted or could not reach its target. Keep the latest
+   * request, but wait for media progress or metadata before retrying it. */
+  interrupt(): void {
+    if (this.scheduled != null) this.cancelFrame(this.scheduled);
+    this.scheduled = null;
+    this.inFlight = false;
+    this.inFlightTarget = null;
   }
 
   /** A growing proxy has advanced and may make a queued target reachable. */

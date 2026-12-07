@@ -5,6 +5,32 @@ import { trackWithNeighboringKeys } from '../fixtures/editor';
 import { requirement } from '../harness/requirement';
 
 requirement(
+  'ED2-026 @browser optional timeline tools remain accessible without hiding lanes',
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await openFixtureEditor(page);
+    const area = page.getByRole('region', { name: 'Timeline scroll area' });
+    const lanes = page.locator('.lane-canvas');
+    await expect(lanes).toHaveCount(2);
+    const bounds = (await area.boundingBox())!;
+    const first = (await lanes.first().boundingBox())!;
+    const last = (await lanes.last().boundingBox())!;
+    expect(first.y).toBeGreaterThanOrEqual(bounds.y);
+    expect(last.y + last.height).toBeLessThanOrEqual(bounds.y + bounds.height + 1);
+    const extras = page.getByRole('group', { name: 'Additional timeline tools' });
+    const toggle = extras.getByText('Effects', { exact: true });
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Add Lightning effect' })).toBeVisible();
+    await expect(extras).toHaveScreenshot('workspace-timeline-extras-open.png', {
+      animations: 'disabled',
+    });
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Add Lightning effect' })).toBeHidden();
+  }
+);
+
+requirement(
   'ED2-026 @browser workspace separators resize accessibly, persist locally, and reset without editing the document',
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });

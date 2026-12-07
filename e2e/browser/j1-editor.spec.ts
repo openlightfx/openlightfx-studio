@@ -229,8 +229,37 @@ requirement(
 );
 
 requirement(
-  'ED2-028 @browser manual marker add rename time and delete use sidecar history',
+  'ED2-028 @browser manual marker add rename time and delete persist through movie scene-cut API',
   async ({ page }) => {
+    let persisted: any = {
+      itemId: 'm1',
+      status: 'ready',
+      detector: { name: 'ContentDetector', threshold: 27, fps: 24, minSceneLen: 15 },
+      durationSeconds: 30,
+      cuts: [],
+      markers: [],
+      updatedAt: '',
+    };
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: persisted })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts/Markers**', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+      const id = url.pathname.split('/').at(-1);
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON();
+        persisted.markers.push({ id: 'manual-1', ...body, kind: 'manual' });
+      } else if (request.method() === 'PUT') {
+        persisted.markers = persisted.markers.map((marker: any) =>
+          marker.id === id ? { ...marker, ...request.postDataJSON() } : marker
+        );
+      } else if (request.method() === 'DELETE') {
+        persisted.markers = persisted.markers.filter((marker: any) => marker.id !== id);
+      }
+      persisted.cuts = persisted.markers.map((marker: any) => marker.timeMs / 1000);
+      return route.fulfill({ json: persisted });
+    });
     await openEditor(page);
     await page.getByRole('slider', { name: 'Timeline ruler' }).focus();
     await page.keyboard.press('m');
@@ -244,28 +273,17 @@ requirement(
     await expect(
       page.getByRole('button', { name: 'Marker Opening at 00:00:02.500', exact: true })
     ).toBeVisible();
-    let sidecar: any;
-    await page.route('**/OpenLightFX/Studio/Projects/*', async (route) => {
-      if (route.request().method() === 'PUT') {
-        sidecar = route.request().postDataJSON();
-        return route.fulfill({ status: 204 });
-      }
-      return route.fulfill({ status: 404 });
-    });
-    await fileMenu(page, '^Save');
-    await expect.poll(() => sidecar?.sceneMarkers?.length).toBe(1);
-    expect(sidecar.sceneMarkers[0]).toMatchObject({
-      label: 'Opening',
-      timeMs: 2500,
-      kind: 'manual',
-    });
+    await expect.poll(() => persisted.markers).toHaveLength(1);
+    expect(persisted.markers[0]).toMatchObject({ label: 'Opening', timeMs: 2500, kind: 'manual' });
     await page.getByRole('button', { name: 'Delete marker Opening', exact: true }).click();
     await expect(page.getByText('Scene markers (0)', { exact: true })).toBeVisible();
+    await expect.poll(() => persisted.markers).toHaveLength(0);
     await page.getByRole('slider', { name: 'Timeline ruler' }).focus();
     await page.keyboard.press('Control+z');
     await expect(
       page.getByRole('button', { name: 'Marker Opening at 00:00:02.500', exact: true })
     ).toBeVisible();
+    await expect.poll(() => persisted.markers).toHaveLength(1);
   }
 );
 
@@ -542,6 +560,70 @@ requirement(
     await expect(page.getByText(/Start Clip Short on Theater TV/)).toBeVisible();
     expect(saved).toBe(true);
     expect(activated).toBe(true);
+  }
+);
+
+requirement(
+  'WATCH-001 @browser save failure prevents track activation and closes the reserved Emby window',
+  async ({ page }) => {
+    await openEditor(page);
+    await addKeyframe(page);
+    let activated = false;
+    await page.route('**/OpenLightFX/Studio/Tracks/**', (route) =>
+      route.fulfill({ status: 500, body: 'Track storage unavailable' })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/ActiveTrack', (route) => {
+      activated = true;
+      return route.fulfill({
+        json: { trackId: 'unexpected', embyUrl: '/web/index.html#!/item?id=m1' },
+      });
+    });
+    const popupPromise = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Watch in Emby' }).click();
+    const popup = await popupPromise;
+    await expect.poll(() => popup.isClosed()).toBe(true);
+    await expect(page.getByRole('alert')).toContainText('Track storage unavailable');
+    expect(activated).toBe(false);
+  }
+);
+
+requirement(
+  'WATCH-001 @browser a blocked popup reports the problem without saving or activating',
+  async ({ page }) => {
+    await page.addInitScript(() => {
+      window.open = () => null;
+    });
+    await openEditor(page);
+    await addKeyframe(page);
+    const writes: string[] = [];
+    page.on('request', (request) => {
+      if (
+        (request.method() === 'PUT' && request.url().includes('/Studio/Tracks/')) ||
+        (request.method() === 'POST' && request.url().endsWith('/ActiveTrack'))
+      )
+        writes.push(request.url());
+    });
+    await page.getByRole('button', { name: 'Watch in Emby', exact: true }).click();
+    await expect(page.getByRole('alert')).toContainText('Allow pop-ups');
+    expect(writes).toEqual([]);
+    await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible();
+  }
+);
+
+requirement(
+  'WATCH-001 @browser activation failure closes the reserved window and preserves the saved track',
+  async ({ page }) => {
+    await openEditor(page);
+    await addKeyframe(page);
+    await page.route('**/OpenLightFX/Studio/Items/m1/ActiveTrack', (route) =>
+      route.fulfill({ status: 500, json: { message: 'Track selection unavailable' } })
+    );
+    const popupPromise = page.waitForEvent('popup');
+    await page.getByRole('button', { name: 'Watch in Emby' }).click();
+    const popup = await popupPromise;
+    await expect.poll(() => popup.isClosed()).toBe(true);
+    await expect(page.getByRole('alert')).toContainText('Track selection unavailable');
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible();
   }
 );
 
@@ -1090,7 +1172,7 @@ requirement(
 );
 
 requirement(
-  'EDIT-012 @browser effect blocks have visible names and explain preservation',
+  'EDIT-012 @browser imported effect blocks are visible and preserved on export',
   async ({ page }) => {
     await openEditor(page);
     // Import a real protobuf through the same user-facing file control.
@@ -1109,10 +1191,10 @@ requirement(
     });
     await expect(page.locator('.effect-block')).toHaveText('PULSE');
     await page.locator('.effect-block').click();
-    await expect(
-      page.getByText('Effect editing comes in a later version. This effect is kept as is.', {
-        exact: true,
-      })
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'PULSE', exact: true })).toBeVisible();
+    const download = page.waitForEvent('download');
+    await fileMenu(page, '^Export');
+    const exported = decodeTrack(fs.readFileSync((await (await download).path())!));
+    expect(exported.effects).toEqual(source.effects);
   }
 );

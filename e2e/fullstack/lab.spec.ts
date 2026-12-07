@@ -1,8 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { waitForObservation } from '../../scripts/fullstack/observations.mjs';
 import scenario from '../../tests/fixtures/lab/stereo.json' with { type: 'json' };
 import { decodeTrack } from '../../src/lib/domain/encode';
 
+const browser = process.env.OLFX_LAB_BROWSER ?? 'chromium';
+if (!['chromium', 'firefox'].includes(browser)) throw new Error('Invalid lab browser');
+test.use({ browserName: browser as 'chromium' | 'firefox' });
 const mode = process.env.OLFX_LAB_PLAYBACK ?? 'controlled';
 test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both bulbs`, async ({
   page,
@@ -15,7 +19,6 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
   const headers = { 'X-Emby-Token': process.env.OLFX_API_KEY! };
   const reset = await request.post(`${control}/reset`);
   expect(reset.ok()).toBeTruthy();
-  const cursor = (await reset.json()).event_id;
   const items = await (await request.get(`${base}/OpenLightFX/Studio/Items`, { headers })).json();
   const movie = (Array.isArray(items) ? items : items.Items).find((item: { name: string }) =>
     /clip-a/i.test(item.name)
@@ -54,11 +57,12 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
   await page.getByLabel('Room name').fill('Fullstack Room');
   await page.getByLabel('Screen (the Emby app in this room)').selectOption(screenDeviceId);
   for (const name of ['Left', 'Right']) {
-    const row = page
-      .getByRole('listitem')
-      .filter({ has: page.getByRole('button', { name, exact: true }) });
+    const row = page.getByRole('listitem').filter({
+      has: page.locator('span > b').filter({ hasText: new RegExp(`^${name}$`) }),
+    });
+    await expect(row).toHaveCount(1);
     await row.locator('summary').click();
-    await row.getByRole('button', { name, exact: true }).last().click();
+    await row.locator('.place-menu').getByRole('button', { name, exact: true }).click();
   }
   await page.getByRole('button', { name: 'Save room', exact: true }).click();
   await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
@@ -86,13 +90,27 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
   const saved = page.waitForResponse(
     (r) => r.request().method() === 'PUT' && r.url().includes('/Studio/Tracks/')
   );
+  const activated = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/ActiveTrack')
+  );
   const popup = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Watch in Emby', exact: true }).click();
   const saveResponse = await saved;
   expect(saveResponse.ok()).toBeTruthy();
   const trackId = new URL(saveResponse.url()).pathname.split('/').at(-1)!;
+  const activeResponse = await activated;
+  expect(activeResponse.ok()).toBeTruthy();
+  expect((await activeResponse.json()).trackId).toBe(trackId);
+  const selection = await request.get(
+    `${base}/OpenLightFX/Tracks/ByItem?ItemId=${encodeURIComponent(movie.id)}`,
+    { headers }
+  );
+  expect(selection.ok()).toBeTruthy();
+  expect((await selection.json()).globalSelectedTrack.split(/[\\/]/).at(-1)).toBe(
+    `${trackId}.lightfx`
+  );
   const embyPage = await popup;
-  await expect(embyPage).toHaveURL(/web\/index.html.*item/);
+  await expect(embyPage).toHaveURL(new RegExp(`/web/index\\.html.*item\\?id=${movie.id}`));
   const binary = await request.get(
     `${base}/OpenLightFX/Studio/Tracks/${trackId}?itemId=${movie.id}`,
     { headers }
@@ -123,6 +141,59 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
     left: { r: 0, g: 0, b: 0, brightness: 0, power: false },
     right: { r: 0, g: 0, b: 0, brightness: 0, power: false },
   };
+  function receipts() {
+    return readFileSync(process.env.OLFX_NDJSON!, 'utf8')
+      .split('\n')
+      .flatMap((line) => {
+        try {
+          const event = JSON.parse(line);
+          return event.event === 'command_received' ? [event] : [];
+        } catch {
+          return [];
+        }
+      });
+  }
+  let cursor = 0;
+  let receiptStart = 0;
+  let playbackStartedAt = 0;
+  async function markPlaybackStart() {
+    const beforePlayback = await request.get(`${control}/state`);
+    expect(beforePlayback.ok()).toBeTruthy();
+    cursor = (await beforePlayback.json()).event_id;
+    receiptStart = receipts().length;
+    playbackStartedAt = Date.now();
+  }
+  async function assertCommands(first: { ts: string }, changed: { ts: string }) {
+    for (const [bulb, expected, after, through] of [
+      ['left', scenario.expectedAtStart.left, playbackStartedAt, Date.parse(first.ts)],
+      ['right', scenario.expectedAtStart.right, playbackStartedAt, Date.parse(first.ts)],
+      ['left', scenario.expectedAfterChange.left, Date.parse(first.ts), Date.parse(changed.ts)],
+    ] as const) {
+      await expect
+        .poll(
+          () =>
+            receipts()
+              .slice(receiptStart)
+              .some(
+                (event) =>
+                  event.bulb_id === bulb &&
+                  Date.parse(event.ts) >= after &&
+                  Date.parse(event.ts) <= through &&
+                  ['r', 'g', 'b', 'brightness'].every(
+                    (field) =>
+                      Number(event.params?.[field]) === expected[field as keyof typeof expected]
+                  ) &&
+                  String(event.params?.power) === 'true'
+              ),
+          { timeout: 3000, message: `Fresh command for ${bulb}: ${JSON.stringify(expected)}` }
+        )
+        .toBe(true);
+    }
+    await testInfo.attach('playback-receipts.json', {
+      body: JSON.stringify(receipts().slice(receiptStart)),
+      contentType: 'application/json',
+    });
+  }
   if (mode === 'web') {
     await expect(embyPage.getByRole('button', { name: 'Play', exact: true })).toBeVisible({
       timeout: 15000,
@@ -134,6 +205,7 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
     expect(room.screen.deviceId).toBe(deviceId);
     try {
       const play = embyPage.getByRole('button', { name: 'Play', exact: true });
+      await markPlaybackStart();
       await play.click();
       const video = embyPage.locator('video:visible');
       await expect(video).toBeVisible({ timeout: 15000 });
@@ -152,6 +224,7 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
         { after: first.event_id, bulbs: scenario.expectedAfterChange },
         7000
       );
+      await assertCommands(first, changed);
       await testInfo.attach('expected-observed.json', {
         body: Buffer.from(JSON.stringify({ mode, scenario, first, changed }, null, 2)),
         contentType: 'application/json',
@@ -191,6 +264,7 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
     PlayMethod: 'DirectPlay',
   };
   try {
+    await markPlaybackStart();
     const start = await request.post(`${base}/emby/Sessions/Playing`, {
       headers: sessionHeaders,
       data: playing,
@@ -206,6 +280,7 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
       { after: first.event_id, bulbs: scenario.expectedAfterChange },
       7000
     );
+    await assertCommands(first, changed);
     await testInfo.attach('expected-observed.json', {
       body: Buffer.from(JSON.stringify({ scenario, first, changed }, null, 2)),
       contentType: 'application/json',

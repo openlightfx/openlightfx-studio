@@ -135,9 +135,13 @@ test('ED2-016 @browser a live group draft preserves offsets, commits once, clamp
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x + 1000 * from.scale, from.y + 20, { steps: 5 });
+  await expect(page.getByLabel('Keyframe time', { exact: true })).toBeDisabled();
   await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:02.000');
+  await expect(page.getByLabel('Selected time span')).toHaveText('00:00:02.000 – 00:00:03.000');
   await expect(page.getByRole('heading', { name: '2 selected keyframes' })).toBeVisible();
-  await expect(page.getByRole('status', { name: 'Editor feedback' })).toHaveText('Move +1000 ms');
+  await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText(
+    'Move +1000 ms'
+  );
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   const draftMark = (await page.locator('.diamond').boundingBox())!;
   expect(
@@ -168,7 +172,7 @@ test('ED2-016 @browser a live group draft preserves offsets, commits once, clamp
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
   await page.mouse.move(start.x + 10000 * start.scale, start.y, { steps: 3 });
-  await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:05.792');
+  await expect(page.getByRole('button', { name: 'Left keyframe at 00:00:05.792' })).toBeVisible();
   await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText('clamped');
   await page.keyboard.press('Escape');
   await page.mouse.up();

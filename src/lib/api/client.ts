@@ -59,8 +59,16 @@ export interface SourceWorkspaceProgress {
 const sourceWorkspaceRoute = (itemId: string) =>
   `/OpenLightFX/Studio/Items/${encodeURIComponent(itemId)}/SourceWorkspace`;
 
+export class SourceWorkspaceForbiddenError extends Error {
+  constructor() {
+    super('Only an Emby administrator can prepare the source workspace');
+    this.name = 'SourceWorkspaceForbiddenError';
+  }
+}
+
 export async function startSourceWorkspace(itemId: string): Promise<SourceWorkspaceProgress> {
   const response = await send(sourceWorkspaceRoute(itemId), { method: 'POST' });
+  if (response.status === 403) throw new SourceWorkspaceForbiddenError();
   if (!response.ok) throw new Error(await responseMessage(response, 'Could not prepare the movie'));
   return response.json();
 }

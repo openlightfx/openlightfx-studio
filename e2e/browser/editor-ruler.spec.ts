@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { openFixtureEditor } from '../harness/browser';
+import { installBackend, openFixtureEditor } from '../harness/browser';
 import {
   TWO_HOUR_10K_DOCUMENT,
   DOCUMENT_ONLY_MEDIA,
@@ -59,11 +59,35 @@ requirement(
   }
 );
 
+requirement('ED2-008 @browser ruler labels follow horizontal panning', async ({ page }) => {
+  await openFixtureEditor(page, { track: trackWithNeighboringKeys('LAYOUT_5_0') });
+  for (let index = 0; index < 8; index++)
+    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  const scroll = page.getByRole('region', { name: 'Timeline scroll area' });
+  const labels = page.locator('.tick.major:not(:empty)');
+  const before = await labels.allTextContents();
+  await scroll.evaluate((node) => (node.scrollLeft = 400));
+  await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBe(400);
+  await expect.poll(() => labels.allTextContents()).not.toEqual(before);
+});
+
+requirement('ED2-008 @browser an unbuilt proxy is not reported as processed', async ({ page }) => {
+  await installBackend(page, {
+    media: { ...DOCUMENT_ONLY_MEDIA, proxy: { ...DOCUMENT_ONLY_MEDIA.proxy, state: 'missing' } },
+  });
+  await page.goto('/?api_key=browser-test#/edit/42/proxy-fixture');
+  await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toHaveAttribute(
+    'aria-valuetext',
+    /proxy not built/
+  );
+});
+
 requirement(
   'ED2-008 @browser long document renders only viewport ticks and hour-bearing labels',
   async ({ page }) => {
     await openFixtureEditor(page, { track: TWO_HOUR_10K_DOCUMENT, media: DOCUMENT_ONLY_MEDIA });
     const ruler = page.getByRole('slider', { name: 'Timeline ruler' });
+    await expect(ruler).toHaveAttribute('aria-valuetext', /proxy unavailable/);
     await ruler.click({ position: { x: (await ruler.boundingBox())!.width * 0.5, y: 15 } });
     await expect
       .poll(() =>

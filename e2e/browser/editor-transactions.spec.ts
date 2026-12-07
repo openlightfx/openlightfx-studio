@@ -5,6 +5,38 @@ import { lanePoint, menu, openFixtureEditor } from '../harness/browser';
 import { requirement } from '../harness/requirement';
 
 requirement(
+  'PROP-002 @browser invalid text preserves the last valid edit on export and Escape cancels the transaction',
+  async ({ page }) => {
+    await openFixtureEditor(page);
+    const editor = new ActiveEditorPage(page);
+    await editor.selectKeyframe('left', 1000);
+    const hex = page.getByLabel('Hex', { exact: true });
+    const before = await editor.exportTrack();
+    await hex.fill('00ff00');
+    await hex.fill('invalid');
+    await expect(page.getByRole('alert')).toContainText('six-digit');
+    const changed = await editor.exportTrack();
+    expect(changed.keyframes.find((frame) => frame.id === 'left-red')?.color).toEqual({
+      r: 0,
+      g: 255,
+      b: 0,
+    });
+    await expect(hex).toHaveValue('00ff00');
+    await hex.focus();
+    await hex.press('Escape');
+    await expect(hex).toHaveValue('00ff00');
+    await expect(hex).toHaveAttribute('aria-invalid', 'false');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    expect(await editor.exportTrack()).toEqual(before);
+    await hex.fill('0000ff');
+    await hex.fill('invalid');
+    await hex.press('Escape');
+    expect(await editor.exportTrack()).toEqual(before);
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
+  }
+);
+
+requirement(
   'ED2-005 @browser insert delete undo redo preserve decoded values and valid selection',
   async ({ page }) => {
     const track = newTrackFromMovie('42', 'Proxy Fixture', 10_000);

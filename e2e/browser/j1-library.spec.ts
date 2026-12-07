@@ -38,6 +38,11 @@ async function mockLibrary(page: Page, rooms: unknown[] = [], bulbs: unknown[] =
       json: movies.filter((movie) => movie.Name.toLowerCase().includes(search)),
     });
   });
+  await page.route('**/OpenLightFX/Studio/Items/*', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1);
+    const movie = movies.find((entry) => entry.Id === id);
+    return movie ? route.fulfill({ json: movie }) : route.fulfill({ status: 404 });
+  });
   await page.route('**/OpenLightFX/Studio/Tracks?**', (route) => route.fulfill({ json: [] }));
   await page.goto('/?api_key=browser-test#/library');
   await expect(page.getByRole('link', { name: /clip short/i })).toBeVisible();

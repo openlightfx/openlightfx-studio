@@ -1,7 +1,31 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { fetchItem, fetchItems } from '$lib/api/client';
+import {
+  fetchItem,
+  fetchItems,
+  SourceWorkspaceForbiddenError,
+  startSourceWorkspace,
+} from '$lib/api/client';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('distinguishes source-workspace permissions from other preparation failures', async () => {
+  vi.stubGlobal('location', { search: '?api_key=unit-test' });
+  let status = 403;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://studio.test');
+      if (url.pathname === '/OpenLightFX/Studio/Session')
+        return Response.json({ accessToken: 'unit-test' });
+      return Response.json({ message: 'Disk unavailable' }, { status });
+    })
+  );
+  await expect(startSourceWorkspace('movie-42')).rejects.toBeInstanceOf(
+    SourceWorkspaceForbiddenError
+  );
+  status = 500;
+  await expect(startSourceWorkspace('movie-42')).rejects.toThrow('Disk unavailable');
+});
 
 it('LIB-001 @unit fetches one Emby item by ID and maps its title', async () => {
   vi.stubGlobal('location', { search: '?api_key=unit-test' });

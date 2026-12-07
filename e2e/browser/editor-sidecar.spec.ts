@@ -10,11 +10,6 @@ function authoredSidecar(trackId = 'proxy-fixture'): ProjectSidecar {
     version: 1,
     itemId: '42',
     trackId,
-    sceneMarkers: [
-      { id: 'm-manual', timeMs: 125, label: 'Manual note', kind: 'manual' },
-      { id: 'm-chapter', timeMs: 250, label: 'Chapter note', kind: 'chapter' },
-      { id: 'm-detected', timeMs: 375, label: 'Detected note', kind: 'detected' },
-    ],
     channelGroups: [
       {
         id: 'g-mirror',
@@ -62,7 +57,7 @@ async function recoveryRows(page: Page) {
 }
 
 requirement(
-  'ED2-027 @browser loaded markers groups and opaque sidecar fields survive save reload and Save as new with correct identities',
+  'ED2-027 @browser loaded groups and opaque sidecar fields survive save reload and Save as new with correct identities',
   async ({ page }) => {
     const initial = authoredSidecar();
     const backend = await openFixtureEditor(page, { sidecar: initial });
@@ -73,10 +68,10 @@ requirement(
     expect(backend.projects.at(-1)).toMatchObject({
       itemId: '42',
       trackId: 'proxy-fixture',
-      sceneMarkers: initial.sceneMarkers,
       channelGroups: initial.channelGroups,
       editorNote: initial.editorNote,
     });
+    expect(backend.projects.at(-1)).not.toHaveProperty('sceneMarkers');
     expect(backend.projects.at(-1)).not.toHaveProperty('undo');
     expect(backend.projects.at(-1)).not.toHaveProperty('Duration');
     expect(backend.track).toMatchObject({
@@ -106,11 +101,11 @@ requirement(
     expect(copied).toMatchObject({
       itemId: '42',
       trackId: copiedTrackId,
-      sceneMarkers: initial.sceneMarkers,
       channelGroups: initial.channelGroups,
       editorNote: initial.editorNote,
     });
     expect(copied.trackId).not.toBe('proxy-fixture');
+    expect(copied).not.toHaveProperty('sceneMarkers');
     expect(backend.track).toMatchObject({
       metadata: { ...originalTrack.metadata, title: 'Edited with project notes' },
       effects: originalTrack.effects,
@@ -138,7 +133,6 @@ requirement(
       version: 1,
       itemId: '42',
       trackId: 'proxy-fixture',
-      sceneMarkers: [],
       channelGroups: [],
     });
   }
@@ -194,7 +188,6 @@ for (const failure of [
       await menu(page, 'File', '^Save');
       await expect(page.getByText('Saved', { exact: true })).toBeVisible();
       expect(backend.projects.at(-1)).toMatchObject({
-        sceneMarkers: sidecar.sceneMarkers,
         channelGroups: sidecar.channelGroups,
         editorNote: sidecar.editorNote,
         itemId: '42',
@@ -247,10 +240,10 @@ requirement(
       version: 1,
       itemId: '42',
       trackId: 'proxy-fixture',
-      sceneMarkers: sidecar.sceneMarkers,
       channelGroups: sidecar.channelGroups,
       editorNote: sidecar.editorNote,
     });
+    expect(response.body).not.toHaveProperty('sceneMarkers');
     expect(backend.projects.at(-1)).toEqual(response.body);
   }
 );
@@ -276,7 +269,6 @@ requirement(
     expect(backend.projects.at(-1)).toMatchObject({
       itemId: '42',
       trackId: 'other-track',
-      sceneMarkers: otherTrack.sceneMarkers,
       channelGroups: otherTrack.channelGroups,
       editorNote: otherTrack.editorNote,
     });
@@ -298,11 +290,11 @@ requirement(
       .toBe(true);
     const record = (await recoveryRows(page)).find((row) => row.dirty === true)!;
     expect(record).toMatchObject({ itemId: '42', trackId: 'proxy-fixture' });
+    expect(record.sidecar).not.toHaveProperty('sceneMarkers');
     expect(record.sidecar).toEqual({
       version: 1,
       itemId: '42',
       trackId: 'proxy-fixture',
-      sceneMarkers: sidecar.sceneMarkers,
       channelGroups: sidecar.channelGroups,
       editorNote: sidecar.editorNote,
     });
@@ -317,7 +309,6 @@ requirement(
     expect(
       (await recoveryRows(page)).find((row) => row.key === '42:proxy-fixture')?.sidecar
     ).toMatchObject({
-      sceneMarkers: sidecar.sceneMarkers,
       channelGroups: sidecar.channelGroups,
       editorNote: sidecar.editorNote,
     });

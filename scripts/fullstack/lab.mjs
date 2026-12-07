@@ -34,6 +34,8 @@ const env = {
   OLFX_FULLSTACK_REQUIRE: '1',
   OLFX_LAB_START_ONLY: '1',
 };
+// Do not leak the internal recursion flag to tests or child tooling.
+delete env.OLFX_LAB_LOCK_HELD;
 function command(bin, argv, options = {}) {
   const result = spawnSync(bin, argv, {
     cwd: root,
@@ -282,7 +284,7 @@ function collect() {
     fs.writeFileSync(path.join(out, 'runtime-log-collection-error.txt'), String(error));
   }
   for (const name of ['playwright', 'playwright.json', 'lab-result.json']) {
-    const src = path.join(root, 'test-results', name);
+    const src = path.join(work, name);
     if (fs.existsSync(src)) fs.cpSync(src, path.join(out, name), { recursive: true });
   }
   if (fs.existsSync(env.OLFX_MEDIA_DIR))
@@ -303,10 +305,29 @@ if (action === 'help') {
       'OLFX_LAB_ID, OLFX_LAB_PORT, OLFX_LAB_CONTROL_PORT, OLFX_EMBY_REPO select the isolated lab.\n' +
       'run defaults to the state-observed controlled-session golden path; add --grep for other tests.'
   );
-} else {
+} else if (process.env.OLFX_LAB_LOCK_HELD !== '1') {
   fs.mkdirSync(work, { recursive: true, mode: 0o700 });
   const lock = path.join(work, '.lock');
-  const fd = fs.openSync(lock, 'wx', 0o600);
+  fs.closeSync(fs.openSync(lock, 'a', 0o600));
+  // Advisory locks are released by the OS even when a runner is killed. Keep
+  // the inode in place so competing processes never lock different files.
+  const result = spawnSync(
+    'flock',
+    [
+      '--nonblock',
+      '--conflict-exit-code=73',
+      lock,
+      process.execPath,
+      fileURLToPath(import.meta.url),
+      action,
+      ...args,
+    ],
+    { cwd: root, env: { ...process.env, OLFX_LAB_LOCK_HELD: '1' }, stdio: 'inherit' }
+  );
+  if (result.error) throw result.error;
+  if (result.status === 73) console.error(`Lab ${id} is locked by another runner`);
+  process.exit(result.status ?? 1);
+} else {
   try {
     if (action === 'start' || action === 'reset') {
       if (action === 'reset') {
@@ -352,6 +373,8 @@ if (action === 'help') {
         }
         env.OLFX_NDJSON = path.join(work, 'simulator.ndjson');
         env.OLFX_OUTCOMES = path.join(root, 'test-results', `outcomes-fullstack-lab-${id}.jsonl`);
+        env.OLFX_LAB_OUTPUT_DIR = path.join(work, 'playwright');
+        env.OLFX_LAB_REPORT_JSON = path.join(work, 'playwright.json');
         env.OLFX_LAB = '1';
         const started = new Date().toISOString();
         let failed;
@@ -370,7 +393,13 @@ if (action === 'help') {
                 ? '--project=fullstack-lab-scenario'
                 : '--project=fullstack-lab',
             '--workers=1',
-            ...(args.length ? args : env.OLFX_LAB_TEST_FILE ? [] : ['--grep', 'LAB-']),
+            ...(args.length
+              ? args
+              : env.OLFX_LAB_TEST_FILE
+                ? []
+                : env.OLFX_LAB_SCENARIO_FILE
+                  ? ['--grep', 'LAB-SCENARIO declarative room, track and independent expectations']
+                  : ['--grep', 'LAB- (controlled|web) Emby playback:']),
           ]);
         } catch (error) {
           failed = error;
@@ -389,15 +418,15 @@ if (action === 'help') {
         } catch (error) {
           console.error('Room evidence unavailable:', String(error));
         }
-        fs.mkdirSync(path.join(root, 'test-results'), { recursive: true });
         fs.writeFileSync(
-          path.join(root, 'test-results/lab-result.json'),
+          path.join(work, 'lab-result.json'),
           JSON.stringify(
             {
               started,
               ended: new Date().toISOString(),
               status: failed ? 'failed' : 'passed',
               arguments: args,
+              requestedBrowser: env.OLFX_LAB_BROWSER ?? 'chromium',
               playbackMode:
                 env.OLFX_LAB_PLAYBACK ?? (env.OLFX_LAB_SCENARIO_FILE ? 'web' : 'controlled'),
               runnerSources: identity(root),
@@ -412,11 +441,6 @@ if (action === 'help') {
       } else throw new Error(`Unknown action: ${action}`);
     }
   } finally {
-    try {
-      if (action === 'run' || action === 'stop') cleanupScenarioFiles(work);
-    } finally {
-      fs.closeSync(fd);
-      fs.unlinkSync(lock);
-    }
+    if (action === 'run' || action === 'stop') cleanupScenarioFiles(work);
   }
 }

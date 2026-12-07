@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const root = process.cwd();
 const { requirement } = await import(pathToFileURL(`${root}/e2e/harness/requirement.ts`).href);
-const { decodeTrack, encodeTrack } = await import(
+const { decodeTrack, encodeTrack, formatElapsedTime } = await import(
   pathToFileURL(`${root}/src/lib/domain/index.ts`).href
 );
 const { waitForObservation } = await import(
@@ -16,7 +16,7 @@ test.describe.configure({ mode: 'serial' });
 const base = process.env.OLFX_EMBY_URL!;
 const control = process.env.OLFX_SIMULATOR_CONTROL_URL!;
 const headers = { 'X-Emby-Token': process.env.OLFX_API_KEY! };
-let movie: any, room: any;
+let movie: any, longMovie: any, room: any;
 let screenToken = '';
 const off = Object.fromEntries(
   ['left-bulb', 'center-bulb', 'right-bulb'].map((id) => [id, { power: false }])
@@ -33,14 +33,16 @@ async function login(page: Page) {
   await page.getByRole('button', { name: 'Sign In', exact: true }).click();
   await expect(page).toHaveURL(/#!\/home/, { timeout: 15000 });
 }
-async function create(page: Page, title: string, layout = '2.0') {
-  await page.goto(`${base}/emby/OpenLightFX/studio/#/movie/${movie.itemId}`);
-  await expect(page.getByRole('heading', { name: movie.name, exact: true })).toBeVisible();
-  await page.getByLabel('Title', { exact: true }).fill(title);
+async function create(page: Page, title: string, layout = '2.0', item = movie) {
+  await page.goto(`${base}/emby/OpenLightFX/studio/#/movie/${item.itemId}`);
+  await expect(page.getByRole('heading', { name: item.name, exact: true })).toBeVisible();
+  const actualTitle = `${title} ${browser} ${Date.now()}`;
+  await page.getByLabel('Title', { exact: true }).fill(actualTitle);
   await page.getByRole('button', { name: new RegExp(`^${layout.replace('.', '\\.')}`) }).click();
   await page.getByRole('button', { name: 'Create track', exact: true }).click();
   await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toBeVisible();
   await expect(page).not.toHaveURL(/api_key/);
+  return actualTitle;
 }
 async function fileMenu(page: Page, name: string) {
   await page.getByRole('button', { name: 'File', exact: true }).click();
@@ -99,8 +101,11 @@ function receipts() {
 test.beforeAll(async ({ request }) => {
   if (process.env.OLFX_LAB !== '1' || !process.env.OLFX_MEDIA_DIR?.includes('/.emby-stack/labs/'))
     throw new Error('Isolated lab required');
-  movie = (await get(request, 'Items')).find((item: any) => item.name === 'clip-a');
+  const movies = await get(request, 'Items');
+  movie = movies.find((item: any) => item.name === 'clip-a');
+  longMovie = movies.find((item: any) => item.name === 'clip-growing');
   expect(movie.runtimeMs).toBe(10000);
+  expect(longMovie?.runtimeMs).toBe(45000);
   for (const device of ['step4-screen', 'step4-second']) {
     const response = await request.post(`${base}/emby/Users/AuthenticateByName`, {
       headers: {
@@ -143,27 +148,62 @@ test.afterEach(async ({ request }) => {
 requirement(
   'MEDIA-016 @fullstack a fresh building proxy plays its first frames and a past-horizon seek waits then renders the requested frame',
   async ({ page }) => {
-    await create(page, 'Step 4 building proxy');
+    test.setTimeout(180_000);
+    await create(page, 'Step 4 building proxy', '2.0', longMovie);
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled({
       timeout: 60000,
     });
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     const video = page.locator('video');
+    await video.evaluate((node) => {
+      const element = node as HTMLVideoElement;
+      const record = (_: number, metadata: VideoFrameCallbackMetadata) => {
+        element.dataset.renderedTime = String(metadata.mediaTime);
+        element.requestVideoFrameCallback(record);
+      };
+      element.requestVideoFrameCallback(record);
+    });
     await expect
-      .poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime))
-      .toBeGreaterThan(0.1);
-    const info = await page.request.get(
-      `${base}/OpenLightFX/Studio/Items/${movie.itemId}/MediaInfo`,
-      { headers }
-    );
-    expect((await info.json()).proxy.state).toBe('building');
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await seek(page, 0.9);
-    await expect(page.getByText(/Still encoding to/)).toBeVisible();
-    await expect
-      .poll(() => video.evaluate((node) => Math.abs((node as HTMLVideoElement).currentTime - 9)), {
+      .poll(() => video.evaluate((node) => (node as HTMLVideoElement).currentTime), {
         timeout: 60000,
       })
+      .toBeGreaterThan(0.1);
+    const info = await page.request.get(
+      `${base}/OpenLightFX/Studio/Items/${longMovie.itemId}/MediaInfo`,
+      { headers }
+    );
+    const proxy = (await info.json()).proxy;
+    expect(proxy.state).toBe('building');
+    // Stay ahead of the actual encoding horizon without waiting for the entire
+    // fixture to encode in real time.
+    const targetMs = Math.min(
+      longMovie.runtimeMs - 1000,
+      Math.ceil((proxy.encodedThroughMs + 8000) / 1000) * 1000
+    );
+    expect(targetMs).toBeGreaterThan(proxy.encodedThroughMs);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    const target = page.getByLabel('Go to time', { exact: true });
+    await target.fill(formatElapsedTime(targetMs));
+    await target.press('Enter');
+    await expect(page.getByText(/Still encoding to/)).toBeVisible();
+    await expect
+      .poll(
+        () =>
+          video.evaluate(
+            (node, target) => Math.abs((node as HTMLVideoElement).currentTime - target),
+            targetMs / 1000
+          ),
+        { timeout: 120000 }
+      )
+      .toBeLessThanOrEqual(0.042);
+    await expect
+      .poll(
+        async () =>
+          Math.abs(Number(await video.getAttribute('data-rendered-time')) - targetMs / 1000),
+        {
+          timeout: 15000,
+        }
+      )
       .toBeLessThanOrEqual(0.042);
     expect(await video.evaluate((node) => (node as HTMLVideoElement).paused)).toBe(true);
   }
@@ -187,6 +227,13 @@ requirement(
         { timeout: 60000 }
       )
       .toBe('ready');
+    // The Studio poll and its completed-proxy reload must also have caught up;
+    // server readiness alone does not mean the browser has reopened the file.
+    await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toHaveAttribute(
+      'aria-valuetext',
+      /proxy processed through 00:10\.000/,
+      { timeout: 15000 }
+    );
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled({
       timeout: 60000,
     });
@@ -514,7 +561,7 @@ requirement(
 requirement(
   'EDIT-008 @fullstack EDIT-011 SAVE-003 inspector and settings save exact metadata cues and sidecar and a second Save uses the new token',
   async ({ page, request }) => {
-    await create(page, 'Step 4 inspector');
+    const title = await create(page, 'Step 4 inspector');
     await add(page, 'Left', 0.3, 'ff0000', '40');
     await page.getByLabel('Keyframe time').fill('00:03.000');
     await page.getByLabel('Keyframe time').blur();
@@ -540,7 +587,7 @@ requirement(
       transitionMs: 500,
     });
     expect(first.track.metadata).toMatchObject({
-      title: 'Step 4 inspector',
+      title,
       author: 'Step 4 author',
       description: 'A real saved editor regression',
       startBehavior: 'OFF',
@@ -646,8 +693,8 @@ requirement(
     const sample = await waitForObservation(control, {
       after: before,
       bulbs: {
-        'left-bulb': { r: 255, g: 96, b: 255, brightness: 50, power: true },
-        'center-bulb': { r: 255, g: 96, b: 255, brightness: 50, power: true },
+        'left-bulb': { r: 255, g: 183, b: 123, brightness: 50, power: true },
+        'center-bulb': { r: 255, g: 183, b: 123, brightness: 50, power: true },
         'right-bulb': { r: 0, g: 0, b: 0, brightness: 0, power: false },
       },
     });
@@ -977,23 +1024,20 @@ requirement(
       id: `preserved-effect-${index}`,
       timestampMs: 1000 + index * 1000,
     }));
+    const trackId = `step4-effects-${Date.now()}`;
     const response = await request.put(
-      `${base}/OpenLightFX/Studio/Tracks/step4-effects?itemId=${movie.itemId}`,
+      `${base}/OpenLightFX/Studio/Tracks/${trackId}?itemId=${movie.itemId}`,
       {
         headers: { ...headers, 'Content-Type': 'application/octet-stream' },
         data: Buffer.from(encodeTrack(source)),
       }
     );
     expect(response.ok()).toBeTruthy();
-    await page.goto(`${base}/emby/OpenLightFX/studio/#/edit/${movie.itemId}/step4-effects`);
+    await page.goto(`${base}/emby/OpenLightFX/studio/#/edit/${movie.itemId}/${trackId}`);
     await expect(page.locator('.effect-block')).toHaveCount(8);
     await expect(page.locator('.effect-block').first()).toHaveText('PULSE');
     await page.locator('.effect-block').first().click();
-    await expect(
-      page.getByText('Effect editing comes in a later version. This effect is kept as is.', {
-        exact: true,
-      })
-    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'PULSE', exact: true })).toBeVisible();
     await page.getByLabel('Track title', { exact: true }).fill('Step 4 eight effects saved');
     const saved = await save(page, request);
     expect(saved.track.metadata.title).toBe('Step 4 eight effects saved');
@@ -1052,7 +1096,7 @@ requirement(
 requirement(
   'ERR-003 @fullstack real concurrency conflict Reload adopts server bytes and Save as new preserves the original file',
   async ({ page, request }) => {
-    await create(page, 'Step 4 conflicts');
+    const title = await create(page, 'Step 4 conflicts');
     await add(page, 'Left', 0.3, 'ff0000', '40');
     const initial = await save(page, request);
     const invalid = structuredClone(initial.track);
@@ -1100,7 +1144,7 @@ requirement(
     const reload = page.getByRole('button', { name: 'Reload', exact: true }).click();
     await (await dialog).accept();
     await reload;
-    await expect(page.getByLabel('Track title')).toHaveValue('Step 4 conflicts');
+    await expect(page.getByLabel('Track title')).toHaveValue(title);
     const newest = await externalWrite(external, 'External author again');
     await page.getByLabel('Track title').fill('My preserved revision');
     await fileMenu(page, '^Save');

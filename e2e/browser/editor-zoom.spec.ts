@@ -107,6 +107,38 @@ test('ED2-009 @browser zoom anchors pointer, fits selection, and leaves document
   expect(recoveryRecords).toBe(0);
 });
 
+test('ED2-009 @browser cached lane paints invalidate after an authored color change', async ({
+  page,
+}) => {
+  await openFixtureEditor(page);
+  const editor = new ActiveEditorPage(page);
+  const zoomIn = page.getByRole('button', { name: 'Zoom in', exact: true });
+  const zoomOut = page.getByRole('button', { name: 'Zoom out', exact: true });
+  await zoomIn.click();
+  await zoomOut.click();
+  await editor.selectKeyframe('left', 1000);
+  await page.getByLabel('Hex', { exact: true }).fill('00ff00');
+  await page.getByLabel('Hex', { exact: true }).press('Tab');
+  await zoomIn.click();
+  await zoomOut.click();
+  const pixel = await page
+    .locator('.lane-canvas')
+    .first()
+    .evaluate((node) => {
+      const canvas = node as HTMLCanvasElement;
+      const ruler = document.querySelector<HTMLElement>('[aria-label="Timeline ruler"]')!;
+      const targetX =
+        ruler.getBoundingClientRect().left + (ruler.getBoundingClientRect().width * 1500) / 10000;
+      const x = Math.round(
+        ((targetX - canvas.getBoundingClientRect().left) * canvas.width) / canvas.clientWidth
+      );
+      return [...canvas.getContext('2d')!.getImageData(x, 2, 1, 1).data];
+    });
+  expect(pixel[1]).toBeGreaterThan(200);
+  expect(pixel[0]).toBeLessThan(10);
+  expect(pixel[3]).toBeGreaterThan(0);
+});
+
 test('ED2-009 @browser Fit movie fits a four-hour document in a narrow timeline viewport', async ({
   page,
 }) => {
