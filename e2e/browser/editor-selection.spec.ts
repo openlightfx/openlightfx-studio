@@ -14,11 +14,17 @@ test('ED2-013 @browser range selection keeps its primary and cancels capture bef
   await page.keyboard.press('Shift+ArrowDown');
 
   await expect(page.getByRole('heading', { name: '2 selected keyframes' })).toBeVisible();
-  await expect(page.getByLabel('Keyframe time')).toHaveValue('00:06.000');
+  await expect(page.getByLabel('Keyframe time')).toBeDisabled();
+  await expect(page.getByLabel('Selected time span')).toHaveText('00:01.000 – 00:06.000');
   await expect(page.locator('input[type="color"][aria-label="Color"]')).toHaveValue('#00ff00');
-  await expect(page.locator('input[type="range"][aria-label="Brightness"]')).toHaveValue('70');
-  await expect(page.getByLabel('Hex')).toHaveValue('—');
-  await expect(page.getByLabel('Brightness value')).toHaveValue('—');
+  await expect(page.getByLabel('Brightness', { exact: true })).toHaveAttribute(
+    'aria-valuetext',
+    'Mixed brightness'
+  );
+  await expect(page.getByLabel('Hex')).toHaveValue('');
+  await expect(page.getByLabel('Hex')).toHaveAttribute('placeholder', 'Mixed');
+  await expect(page.getByLabel('Brightness value')).toHaveValue('');
+  await expect(page.getByLabel('Brightness value')).toHaveAttribute('placeholder', 'Mixed');
   await expect(page.locator('.lane-canvas').first()).toBeFocused();
   await expect(page.locator('.diamond')).toHaveCount(1);
   await expect(page.locator('.diamond')).toHaveAttribute('aria-pressed', 'true');

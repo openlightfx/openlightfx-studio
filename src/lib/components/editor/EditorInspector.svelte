@@ -41,9 +41,11 @@
   function transactionalField(node: HTMLInputElement) {
     let active = false;
     let originalValue = node.value;
+    let lastValidValue = node.value;
     function begin() {
       if (active) return;
       originalValue = node.value;
+      lastValidValue = node.value;
       active = true;
       session.beginEdit(`Edit ${node.getAttribute('aria-label') ?? 'property'}`);
     }
@@ -91,9 +93,17 @@
     function input(event: Event) {
       begin();
       if (!validate()) event.stopImmediatePropagation();
+      else lastValidValue = node.value;
     }
     function commit() {
-      if (!active || !validate()) return;
+      if (!active) return;
+      // Invalid text never reaches the draft. On blur, keep the last valid edit
+      // and restore its display so a later Escape cannot hide stale invalid text.
+      if (!validate()) {
+        node.value = lastValidValue;
+        session.propertyDraftError = '';
+        node.setAttribute('aria-invalid', 'false');
+      }
       active = false;
       session.commitEdit();
     }

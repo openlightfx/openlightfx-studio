@@ -72,11 +72,11 @@ requirement(
       snapshot: {
         itemId: '42',
         trackId: 'proxy-fixture',
-        sceneMarkers: [],
         channelGroups: [],
       },
       outcome: 'written',
     });
+    expect(backend.writeAttempts[1].snapshot).not.toHaveProperty('sceneMarkers');
     expect(decodeTrack(submittedBytes[0]).metadata.title).toBe('Track snapshot');
     expect(await decodedServerTrack(page)).toMatchObject({ metadata: { title: 'Track snapshot' } });
     expect(backend.projects).toHaveLength(1);

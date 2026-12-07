@@ -41,7 +41,13 @@
         "blue-neighbor": { "color": "#0000ff", "brightness": 100, "power": true },
         "green-third": { "color": "#800080", "brightness": 100, "power": true },
         "white-fourth": { "color": "#800080", "brightness": 100, "power": true }
-      }
+      },
+      "commands": [
+        { "bulbId": "red-target", "color": "#ff0000", "brightness": 100, "power": true },
+        { "bulbId": "blue-neighbor", "color": "#0000ff", "brightness": 100, "power": true },
+        { "bulbId": "green-third", "color": "#80007f", "brightness": 100, "power": true },
+        { "bulbId": "white-fourth", "color": "#80007f", "brightness": 100, "power": true }
+      ]
     }
   ]
 }

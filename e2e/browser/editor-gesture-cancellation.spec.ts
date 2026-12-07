@@ -89,8 +89,9 @@ test.describe('DPR 2 gesture geometry', () => {
       .toBe(120);
     expect(await page.evaluate(() => devicePixelRatio)).toBe(2);
     const bounds = (await canvas.boundingBox())!;
-    const start = { x: bounds.x + 25, y: bounds.y + 3 };
-    const end = { x: bounds.x + 225, y: bounds.y + 65 };
+    // 25px hits the 1s keyframe at this zoom/scroll; start in empty lane space.
+    const start = { x: bounds.x + 60, y: bounds.y + 3 };
+    const end = { x: bounds.x + 260, y: bounds.y + 65 };
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 4 });

@@ -38,6 +38,14 @@
   const sample = $derived(createChannelSampler(frames));
   const selectedIds = $derived(new Set(selected));
   const lowerBound = (time: number) => lowerBoundLanePoints(points, time);
+  // Repeated zoom in/out commonly revisits the same two viewports. Cache a few
+  // painted canvases per lane, invalidating whenever authored data or selection changes.
+  let cachePoints: LanePaintPoint[] | null = null;
+  let cacheSelection = '';
+  const paintCache = new Map<
+    string,
+    { image: HTMLCanvasElement; visible: number; painted: number }
+  >();
   function hit(event: MouseEvent | PointerEvent): string {
     if (!canvas) return '';
     const bounds = canvas.getBoundingClientRect();
@@ -64,8 +72,22 @@
     const node = canvas;
     const context = node?.getContext('2d');
     if (!context || !node) return;
+    const selectionKey = [...selection].sort().join('\u0000');
+    if (cachePoints !== data || cacheSelection !== selectionKey) {
+      paintCache.clear();
+      cachePoints = data;
+      cacheSelection = selectionKey;
+    }
+    const cacheKey = `${start}:${viewWidth}:${processedWidth}:${scale}:${ratio}`;
+    const cached = paintCache.get(cacheKey);
     node.width = Math.ceil(viewWidth * ratio);
     node.height = Math.ceil(40 * ratio);
+    if (cached) {
+      context.drawImage(cached.image, 0, 0);
+      node.dataset.visibleKeyframes = String(cached.visible);
+      node.dataset.paintedMarks = String(cached.painted);
+      return;
+    }
     context.scale(ratio, ratio);
     context.clearRect(0, 0, viewWidth, 40);
     context.globalAlpha = 0.3;
@@ -119,6 +141,12 @@
     }
     node.dataset.visibleKeyframes = String(visible);
     node.dataset.paintedMarks = String(painted);
+    const image = document.createElement('canvas');
+    image.width = node.width;
+    image.height = node.height;
+    image.getContext('2d')?.drawImage(node, 0, 0);
+    paintCache.set(cacheKey, { image, visible, painted });
+    if (paintCache.size > 4) paintCache.delete(paintCache.keys().next().value!);
   });
 </script>
 

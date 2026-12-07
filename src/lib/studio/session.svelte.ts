@@ -98,6 +98,7 @@ import {
   ProjectSidecarLoadError,
   SceneCutAlreadyRunningError,
   SceneCutForbiddenError,
+  SourceWorkspaceForbiddenError,
   restartProxy,
   fetchSettings,
   fetchTrackBytes,
@@ -378,6 +379,7 @@ export class StudioSession {
     this.movieMs = null;
     this.durationKnown = false;
     this.pendingSeekMs = null;
+    this.appliedSeekMs = null;
     this.seekScheduler.dispose();
     this.dirty = false;
     this.savedCheckpoint = null;
@@ -509,6 +511,8 @@ export class StudioSession {
     this.item = item;
     this.videoError = '';
     this.pendingSeekMs = null;
+    this.appliedSeekMs = null;
+    this.seekScheduler.dispose();
     this.localError = '';
     this.importWarning = false;
     this.alert = '';
@@ -519,7 +523,13 @@ export class StudioSession {
     if (token !== this.bootToken) return;
     this.trackChoices = tracks;
     if (!imported) {
-      await this.prepareSourceWorkspace(itemId, token);
+      try {
+        await this.prepareSourceWorkspace(itemId, token);
+      } catch (error) {
+        // The optional temporary-copy endpoint is admin-only. A viewer can still
+        // open the editor and use an available edit proxy without creating a copy.
+        if (!(error instanceof SourceWorkspaceForbiddenError)) throw error;
+      }
       if (token !== this.bootToken) return;
     }
     let info: MediaInfo | null = null;
@@ -618,6 +628,8 @@ export class StudioSession {
     if (!info) return;
     if (info.proxy.state === 'failed') {
       this.pendingSeekMs = null;
+      this.appliedSeekMs = null;
+      this.seekScheduler.dispose();
       this.videoSrc = '';
       this.videoError = failedProxyMessage(info.proxy.reason);
       return;
@@ -631,7 +643,7 @@ export class StudioSession {
         this.videoSrc = url;
       }
       this.refreshCompletedProxy(info);
-      this.releasePendingSeek(info);
+      this.retryPendingSeek(info);
       return;
     }
     this.videoSrc = url;
@@ -649,9 +661,16 @@ export class StudioSession {
       this.videoReady = false;
       this.videoError = '';
       this.appliedSeekMs = null;
+      this.seekScheduler.interrupt();
+      this.seekScheduler.request(this.pendingSeekMs);
       this.cancelEyedrop();
       video.load();
     }
+  }
+
+  private retryPendingSeek(info: MediaInfo): void {
+    if (this.seekScheduler.pendingTarget != null) this.seekScheduler.retry();
+    else this.releasePendingSeek(info);
   }
 
   private releasePendingSeek(info: MediaInfo): void {
@@ -1565,22 +1584,13 @@ export class StudioSession {
     }
     const time = Math.min(Math.max(0, ms), this.durationMs() || ms);
     this.cancelEyedrop();
-    this.appliedSeekMs = null;
+    // Keep the native in-flight target even when newer requests supersede it;
+    // an A → B → A sequence must still reconcile the eventual completion of A.
     this.playheadMs = time;
-    if (!this.video || !this.videoSrc) return;
-    const building = this.media?.proxy.state === 'building';
-    const encoded = this.media?.proxy.encodedThroughMs ?? 0;
-    if (
-      this.video.readyState < 1 ||
-      this.media?.proxy.state === 'missing' ||
-      seekPastHorizon(time, encoded, Boolean(building))
-    ) {
-      this.pendingSeekMs = time;
-      return;
-    }
     this.pendingSeekMs = time;
-    if (this.media) this.releasePendingSeek(this.media);
-    else this.dispatchSeek(time);
+    // All transport and ruler seeks share one latest-target scheduler so a
+    // newer frame step can supersede an unreachable or in-flight scrub.
+    this.seekScheduler.request(time, true);
   }
 
   private dispatchScrubbedSeek(target: number): boolean {
@@ -1591,9 +1601,26 @@ export class StudioSession {
       seekPastHorizon(target, this.media?.proxy.encodedThroughMs ?? 0, Boolean(building))
     )
       return false;
+    if (!this.video.seeking && Math.abs(this.video.currentTime * 1000 - target) < 1) {
+      // A poll or an earlier native seek may have already landed here. The
+      // scheduler still needs a completion after it records this dispatch.
+      if (this.pendingSeekMs === target) {
+        this.appliedSeekMs = target;
+        this.onVideoSeeked();
+      } else {
+        this.appliedSeekMs = null;
+        queueMicrotask(() => this.seekScheduler.complete());
+      }
+      return true;
+    }
     if (this.media) this.releasePendingSeek(this.media);
     else this.dispatchSeek(target);
-    return this.appliedSeekMs === target || Math.abs(this.video.currentTime * 1000 - target) < 1;
+    return (
+      this.appliedSeekMs === target ||
+      (this.pendingSeekMs == null &&
+        !this.video.seeking &&
+        Math.abs(this.video.currentTime * 1000 - target) < 1)
+    );
   }
 
   scrub(ms: number, final = false): void {
@@ -1621,7 +1648,7 @@ export class StudioSession {
   onVideoMetadata(): void {
     if (this.media) {
       this.refreshCompletedProxy(this.media);
-      this.releasePendingSeek(this.media);
+      this.retryPendingSeek(this.media);
     }
   }
 
@@ -1637,7 +1664,6 @@ export class StudioSession {
 
   onVideoSeeked(): void {
     if (!this.video || this.video.seeking) return;
-    queueMicrotask(() => this.seekScheduler.complete());
     // Native completion is authoritative even if the browser adjusted the time.
     // A newer target still queued past the encoding horizon is not completed by
     // an older native event (seek() invalidates appliedSeekMs).
@@ -1650,11 +1676,15 @@ export class StudioSession {
         // fragment. Keep the future target queued until progress/reopen makes it
         // reachable; the picker still samples the actual displayed position.
         this.appliedSeekMs = null;
+        this.seekScheduler.interrupt();
         return;
       }
       this.pendingSeekMs = null;
       this.appliedSeekMs = null;
     }
+    // Dispatch may complete synchronously, before the scheduler records its
+    // in-flight target. A microtask makes completion ordering deterministic.
+    queueMicrotask(() => this.seekScheduler.complete());
     this.onVideoTimeUpdate();
   }
 
@@ -1706,6 +1736,8 @@ export class StudioSession {
   async retryProxy(): Promise<void> {
     this.videoError = '';
     this.pendingSeekMs = null;
+    this.appliedSeekMs = null;
+    this.seekScheduler.dispose();
     if (this.media?.proxy.state === 'failed' && this.item) {
       try {
         const proxy = await restartProxy(this.item.itemId);

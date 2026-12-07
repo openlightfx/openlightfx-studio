@@ -21,7 +21,11 @@ export async function runLabScenario(
   page: Page,
   request: APIRequestContext,
   testInfo: TestInfo,
-  hooks: { beforeTrackCreate?: (page: Page) => Promise<void> } = {},
+  hooks: {
+    beforeTrackCreate?: (page: Page) => Promise<void>;
+    beforePlayback?: () => void;
+    webDeviceId?: string;
+  } = {},
   file = process.env.OLFX_LAB_SCENARIO_FILE!
 ) {
   const scenario = loadScenario(file);
@@ -41,15 +45,18 @@ export async function runLabScenario(
   );
   const reset = await request.post(`${control}/reset`);
   expect(reset.ok()).toBeTruthy();
-  const cursor = (await reset.json()).event_id;
-  const loginPage = await page.context().newPage();
-  await loginPage.goto(`${base}/web/index.html`);
-  await loginPage.getByText('admin', { exact: true }).click();
-  await loginPage.locator('input[type=password]').fill('openlightfx-test');
-  await loginPage.getByRole('button', { name: 'Sign In', exact: true }).click();
-  await expect(loginPage).toHaveURL(/#!\/home/, { timeout: 15000 });
-  const webDeviceId = (await loginPage.evaluate(() => localStorage.getItem('_deviceId2')))!;
-  await loginPage.close();
+  let webDeviceId = hooks.webDeviceId;
+  if (!webDeviceId) {
+    const loginPage = await page.context().newPage();
+    await loginPage.goto(`${base}/web/index.html`);
+    await loginPage.getByText('admin', { exact: true }).click();
+    await loginPage.locator('input[type=password]').fill('openlightfx-test');
+    await loginPage.getByRole('button', { name: 'Sign In', exact: true }).click();
+    await expect(loginPage).toHaveURL(/#!\/home/, { timeout: 15000 });
+    webDeviceId = (await loginPage.evaluate(() => localStorage.getItem('_deviceId2'))) ?? undefined;
+    await loginPage.close();
+  }
+  expect(webDeviceId).toBeTruthy();
   const authHeader =
     'MediaBrowser Client="OpenLightFX Tests", Device="fullstack-play", DeviceId="openlightfx-fullstack-play", Version="1.0.0"';
   let sessionHeaders = headers;
@@ -64,22 +71,39 @@ export async function runLabScenario(
       'X-Emby-Authorization': authHeader,
     } as typeof headers;
   }
-  const deviceId = mode === 'web' ? webDeviceId : 'openlightfx-fullstack-play';
+  const deviceId = mode === 'web' ? webDeviceId! : 'openlightfx-fullstack-play';
   const rooms = await (await request.get(`${base}/OpenLightFX/Studio/Rooms`, { headers })).json();
   for (const room of rooms)
     expect(
       (await request.delete(`${base}/OpenLightFX/Studio/Rooms/${room.id}`, { headers })).ok()
     ).toBeTruthy();
+  // Simulator IDs identify observation streams; discovery may replace the plugin's
+  // seeded IDs with protocol-derived hardware IDs. Match inventory by the durable
+  // user-visible names and assert each is unambiguous before placing it.
+  const inventory = await (
+    await request.get(`${base}/OpenLightFX/Studio/Bulbs`, { headers })
+  ).json();
+  const inventoryIds = new Map<string, string>();
+  for (const bulb of scenario.room.bulbs) {
+    const matches = inventory.filter((entry: { name: string }) => entry.name === bulb.name);
+    expect(matches, `Unique inventory bulb named ${bulb.name}`).toHaveLength(1);
+    inventoryIds.set(bulb.id, matches[0].id);
+  }
+  expect(new Set(inventoryIds.values()).size).toBe(scenario.room.bulbs.length);
   const studio = `${base}/emby/OpenLightFX/studio/`;
   await page.goto(`${studio}#/rooms`);
   await page.getByLabel('Room name').fill(scenario.room.name);
   await page.getByLabel('Screen (the Emby app in this room)').selectOption(deviceId);
   for (const bulb of scenario.room.bulbs) {
-    const row = page
-      .getByRole('listitem')
-      .filter({ has: page.getByRole('button', { name: bulb.name, exact: true }) });
+    const row = page.getByRole('listitem').filter({
+      has: page.locator('span > b').filter({ hasText: bulb.name }),
+    });
+    await expect(row).toHaveCount(1);
     await row.locator('summary').click();
-    await row.getByRole('button', { name: labels[bulb.position], exact: true }).last().click();
+    await row
+      .locator('.place-menu')
+      .getByRole('button', { name: labels[bulb.position], exact: true })
+      .click();
     if (bulb.follows) {
       const chip = page.getByRole('group', { name: 'Placed bulb' }).filter({ hasText: bulb.name });
       await chip.getByRole('button', { name: 'Bulb options', exact: true }).click();
@@ -94,7 +118,9 @@ export async function runLabScenario(
   expect(savedRooms).toHaveLength(1);
   expect(savedRooms[0].screen.deviceId).toBe(deviceId);
   for (const bulb of scenario.room.bulbs) {
-    const assigned = savedRooms[0].bulbs.find((entry: { id: string }) => entry.id === bulb.id);
+    const assigned = savedRooms[0].bulbs.find(
+      (entry: { id: string }) => entry.id === inventoryIds.get(bulb.id)
+    );
     expect(assigned?.position).toBe(bulb.position);
     expect(assigned?.follows ?? null).toBe(bulb.follows ?? null);
   }
@@ -103,7 +129,10 @@ export async function runLabScenario(
     (item: { name: string }) => item.name.toLowerCase() === scenario.movie.toLowerCase()
   );
   expect(movie, `Seeded movie ${scenario.movie}`).toBeTruthy();
-  await page.goto(`${studio}#/movie/${movie.itemId}`);
+  await page.goto(`${studio}#/library`);
+  const movieName = movie.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await page.getByRole('link', { name: new RegExp(movieName, 'i') }).click();
+  await expect(page).toHaveURL(new RegExp(`#/movie/${encodeURIComponent(movie.itemId)}$`));
   await page.getByLabel('Title', { exact: true }).fill(`${scenario.track.title} ${Date.now()}`);
   await hooks.beforeTrackCreate?.(page);
   await page
@@ -141,12 +170,27 @@ export async function runLabScenario(
     (response) =>
       response.request().method() === 'PUT' && response.url().includes('/Studio/Tracks/')
   );
+  const activated = page.waitForResponse(
+    (response) => response.request().method() === 'POST' && response.url().endsWith('/ActiveTrack')
+  );
   const popup = page.waitForEvent('popup');
   await page.getByRole('button', { name: 'Watch in Emby', exact: true }).click();
   const response = await saved;
   expect(response.ok()).toBeTruthy();
   const trackId = new URL(response.url()).pathname.split('/').at(-1)!;
+  const activeResponse = await activated;
+  expect(activeResponse.ok()).toBeTruthy();
+  expect((await activeResponse.json()).trackId).toBe(trackId);
+  const selection = await request.get(
+    `${base}/OpenLightFX/Tracks/ByItem?ItemId=${encodeURIComponent(movie.itemId)}`,
+    { headers }
+  );
+  expect(selection.ok()).toBeTruthy();
+  expect((await selection.json()).globalSelectedTrack.split(/[\\/]/).at(-1)).toBe(
+    `${trackId}.lightfx`
+  );
   const player = await popup;
+  await expect(player).toHaveURL(new RegExp(`/web/index\\.html.*item\\?id=${movie.itemId}`));
   const binary = await request.get(
     `${base}/OpenLightFX/Studio/Tracks/${trackId}?itemId=${movie.itemId}`,
     { headers }
@@ -211,6 +255,10 @@ export async function runLabScenario(
     await expect(player.getByRole('button', { name: 'Play', exact: true })).toBeVisible({
       timeout: 15000,
     });
+  const stateBeforePlayback = await request.get(`${control}/state`);
+  expect(stateBeforePlayback.ok()).toBeTruthy();
+  const cursor = (await stateBeforePlayback.json()).event_id;
+  hooks.beforePlayback?.();
   const startedAt = Date.now();
   let epoch = startedAt;
   let after = cursor;

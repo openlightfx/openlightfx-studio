@@ -87,9 +87,35 @@ docker compose -f docker-compose.ci.yml run build-linux
 | `npm run electron:dev`   | Launch Electron + SvelteKit dev server |
 | `npm run electron:build` | Production Electron build              |
 
+## Automated testing
+
+The isolated lab builds the local Studio, Emby plugin and simulator checkouts, then runs against a disposable Emby server. It requires Docker, .NET 8, ffmpeg, Linux `flock`, and the private simulator checkout in `docker/simulator-src`. See `AGENTS.md` and `.agents/skills/test-openlightfx-local/SKILL.md` for prerequisites and evidence handling.
+
+```bash
+npm run check && npm test && npm run test:browser
+node scripts/fullstack/lab.mjs start
+node scripts/fullstack/lab.mjs run                         # controlled session, Chromium
+OLFX_LAB_PLAYBACK=web node scripts/fullstack/lab.mjs run # real Emby Web playback
+OLFX_LAB_BROWSER=firefox OLFX_LAB_PLAYBACK=web node scripts/fullstack/lab.mjs run
+node scripts/fullstack/lab.mjs stop
+```
+
+The default lab checks authored and saved cues, fresh simulator commands, rendered bulb states and stop behavior. To exercise discovery, naming, room setup and real Web playback together, use a fresh lab ID and the WiZ fixture:
+
+```bash
+export OLFX_LAB_ID=firstlight OLFX_LAB_PORT=18196 OLFX_LAB_CONTROL_PORT=19302
+export OLFX_LAB_SCENARIO=tests/fixtures/lab/room-identify.json
+node scripts/fullstack/lab.mjs start
+OLFX_LAB_TEST_FILE=e2e/fullstack/lab-first-light.spec.ts node scripts/fullstack/lab.mjs run
+OLFX_LAB_BROWSER=firefox OLFX_LAB_TEST_FILE=e2e/fullstack/lab-first-light.spec.ts node scripts/fullstack/lab.mjs run
+node scripts/fullstack/lab.mjs stop
+```
+
+Scenario-specific tests require the matching inventory. Lab artifacts may contain disposable credentials; keep them restricted. CI runs live coverage only when the private simulator token is available.
+
 ## Architecture
 
-OpenLightFX Studio is a **SvelteKit + Svelte 5** single-page application built with the static adapter (SPA mode). Snapshot generation runs in a **Web Worker** to keep the UI thread free. The timeline is entirely **canvas-based** for consistent 60 fps performance even with thousands of keyframes.
+OpenLightFX Studio is a **SvelteKit + Svelte 5** single-page application built with the static adapter (SPA mode). Timeline lanes are canvas-based; the plugin owns routing and playback.
 
 ### Tech Stack
 
@@ -130,7 +156,7 @@ src/
 
 The `.lightfx` format is defined in [`proto/lightfx.proto`](proto/lightfx.proto) using Protocol Buffers v3.
 
-**Channels** are the core abstraction layer — a track defines color and effect keyframes per channel, and the Emby plugin maps channels to physical bulbs at runtime via mapping profiles. This decoupling means a single track works with any bulb setup.
+**Channels** represent positions in a track. The Emby plugin routes those positions to a room's bulbs at runtime; Studio does not maintain mapping profiles.
 
 Key concepts:
 

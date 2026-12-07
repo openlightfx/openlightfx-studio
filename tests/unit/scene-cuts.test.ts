@@ -26,6 +26,11 @@ const ready: SceneCuts = {
   detector: { name: 'ContentDetector', threshold: 27, fps: 24, minSceneLen: 15 },
   durationSeconds: 10,
   cuts: [1, 5, 9],
+  markers: [
+    { id: 'd1000', timeMs: 1000, label: '', kind: 'detected' },
+    { id: 'd5000', timeMs: 5000, label: '', kind: 'detected' },
+    { id: 'd9000', timeMs: 9000, label: '', kind: 'detected' },
+  ],
   updatedAt: '2026-11-17T18:00:00.000Z',
 };
 
@@ -96,6 +101,11 @@ describe('scene cut cache', () => {
     expect(
       mergeSceneCuts(ready, { ...ready, status: 'none', cuts: [], updatedAt: '' })?.cuts
     ).toEqual([]);
+  });
+
+  it('converts legacy cuts-only documents into detected markers', () => {
+    const { markers: _markers, ...legacy } = ready;
+    expect(parseSceneCuts(legacy)?.markers).toEqual(ready.markers);
   });
 
   it('accepts the documented document and sorts cuts', () => {

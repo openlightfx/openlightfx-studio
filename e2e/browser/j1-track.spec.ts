@@ -448,7 +448,7 @@ requirement(
     await page.route('**/OpenLightFX/Studio/Items**', (route) => route.fulfill({ json: [] }));
     await page.reload();
     await expect(page.getByRole('alert')).toContainText(
-      'This movie is no longer available in Emby.'
+      'Movie not found. It may have been removed from Emby.'
     );
     await page.getByRole('link', { name: 'Return to the Library', exact: true }).click();
     await expect(page).toHaveURL(/#\/library$/);

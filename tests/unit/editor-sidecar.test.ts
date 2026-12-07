@@ -28,16 +28,15 @@ const sidecar = {
 };
 
 describe('ED2-027 sidecar contract', () => {
-  it('retains all v1 authored collections and safe opaque metadata without prohibited fields', () => {
+  it('retains groups and safe metadata while omitting migrated legacy markers and prohibited fields', () => {
     const parsed = parseProjectSidecar(sidecar, identity);
-    expect(parsed.sceneMarkers).toEqual(sidecar.sceneMarkers);
+    expect(parsed).not.toHaveProperty('sceneMarkers');
     expect(parsed.channelGroups).toEqual(sidecar.channelGroups);
     expect(parsed.pluginNote).toEqual({ source: 'v1', reviewed: true });
     const serialized = sidecarDocument(parsed);
     expect(serialized).toEqual({
       version: 1,
       ...identity,
-      sceneMarkers: sidecar.sceneMarkers,
       channelGroups: sidecar.channelGroups,
       pluginNote: { source: 'v1', reviewed: true },
     });
@@ -68,12 +67,13 @@ describe('ED2-027 sidecar contract', () => {
     expect(() => parseProjectSidecar({ ...sidecar, itemId: 'another-movie' }, identity)).toThrow(
       /identity/
     );
-    expect(() =>
+    // Legacy marker data is migrated by the plugin and is never written back by Studio.
+    expect(
       parseProjectSidecar(
         { ...sidecar, sceneMarkers: [{ id: 'x', timeMs: 0, label: 'x', kind: 'unknown' }] },
         identity
       )
-    ).toThrow(/kind/);
+    ).not.toHaveProperty('sceneMarkers');
     expect(() =>
       parseProjectSidecar(
         { ...sidecar, channelGroups: [{ id: 'x', name: 'x', mode: 'unknown' }] },

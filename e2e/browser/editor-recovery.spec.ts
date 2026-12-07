@@ -228,10 +228,10 @@ for (const fault of ['open', 'read', 'write'] as const) {
         sidecar: {
           itemId: '42',
           trackId: 'proxy-fixture',
-          sceneMarkers: [],
           channelGroups: [],
         },
       });
+      expect(record.sidecar).not.toHaveProperty('sceneMarkers');
       expect(typeof record.revision).toBe('string');
       expect(record.track).toMatchObject({ metadata: { title: `Recovered after ${fault}` } });
       expect(record.savedAt).toBeGreaterThan(Date.parse(backend.updatedAt));

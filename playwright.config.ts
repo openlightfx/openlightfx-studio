@@ -4,31 +4,37 @@ import { defineConfig, devices } from '@playwright/test';
 process.env.OLFX_OUTCOMES ??= path.join('test-results', 'outcomes-browser.jsonl');
 const previewPort = process.env.OLFX_STUDIO_PREVIEW_PORT ?? '4173';
 const previewUrl = `http://127.0.0.1:${previewPort}`;
+const lab = process.env.OLFX_LAB === '1';
 
 const browserUse = {
   ...devices['Desktop Chrome'],
   viewport: { width: 1280, height: 720 },
-  baseURL: process.env.OLFX_STUDIO_URL ?? previewUrl,
+  baseURL: lab ? process.env.OLFX_EMBY_URL : (process.env.OLFX_STUDIO_URL ?? previewUrl),
   actionTimeout: 4_000,
   navigationTimeout: 10_000,
 };
 
 export default defineConfig({
   testDir: 'e2e',
-  outputDir: 'test-results/playwright',
+  outputDir: process.env.OLFX_LAB_OUTPUT_DIR ?? 'test-results/playwright',
   timeout: 45_000,
   expect: { timeout: 4_000 },
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: 0,
-  reporter: [['list'], ['json', { outputFile: 'test-results/playwright.json' }]],
+  reporter: [
+    ['list'],
+    ['json', { outputFile: process.env.OLFX_LAB_REPORT_JSON ?? 'test-results/playwright.json' }],
+  ],
   globalSetup: './tests/harness/reset-outcomes.ts',
-  webServer: {
-    command: `npm run build && npm run preview -- --host 127.0.0.1 --port ${previewPort}`,
-    url: previewUrl,
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-  },
+  webServer: lab
+    ? undefined
+    : {
+        command: `npm run build && npm run preview -- --host 127.0.0.1 --port ${previewPort}`,
+        url: previewUrl,
+        reuseExistingServer: !process.env.CI,
+        timeout: 180_000,
+      },
   projects: [
     { name: 'chromium', testDir: 'e2e/browser', use: { ...browserUse, browserName: 'chromium' } },
     { name: 'firefox', testDir: 'e2e/browser', use: { ...browserUse, browserName: 'firefox' } },

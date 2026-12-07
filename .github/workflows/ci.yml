@@ -98,9 +98,9 @@ jobs:
           GH_TOKEN: ${{ secrets.SIMULATOR_TOKEN }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core zip
+          sudo apt-get install -y ffmpeg fonts-dejavu-core zip util-linux
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium firefox
           gh repo clone openlightfx/openlightfx-simulator docker/simulator-src
           git clone https://github.com/openlightfx/openlightfx-emby.git ../openlightfx-emby
           python3 -m venv /tmp/olfx-simulator-tests
@@ -110,10 +110,63 @@ jobs:
         if: env.SIMULATOR_TOKEN != ''
         run: |
           node scripts/fullstack/lab.mjs start
+          dotnet test ../openlightfx-emby/tests/OpenLightFX.Emby.Tests -c Release
           node scripts/fullstack/lab.mjs run
           OLFX_LAB_PLAYBACK=web node scripts/fullstack/lab.mjs run
+          OLFX_LAB_BROWSER=firefox node scripts/fullstack/lab.mjs run
+          OLFX_LAB_BROWSER=firefox OLFX_LAB_PLAYBACK=web node scripts/fullstack/lab.mjs run
       - name: Stop isolated lab
         if: always() && env.SIMULATOR_TOKEN != ''
+        run: node scripts/fullstack/lab.mjs stop
+      - name: Test discovery and mixed-position playback
+        if: env.SIMULATOR_TOKEN != ''
+        env:
+          OLFX_LAB_ID: discovery
+          OLFX_LAB_SCENARIO: tests/fixtures/lab/room-identify.json
+        run: |
+          node scripts/fullstack/lab.mjs start
+          OLFX_LAB_TEST_FILE=e2e/fullstack/lab-j1-discovery.spec.ts node scripts/fullstack/lab.mjs run
+          OLFX_LAB_TEST_FILE=e2e/fullstack/lab-j1-identify.spec.ts node scripts/fullstack/lab.mjs run
+          node scripts/fullstack/lab.mjs run
+          OLFX_LAB_BROWSER=firefox node scripts/fullstack/lab.mjs run
+          OLFX_LAB_TEST_FILE=e2e/fullstack/lab-j1-rooms.spec.ts node scripts/fullstack/lab.mjs run --grep 'BULB-003 @fullstack'
+          OLFX_LAB_TEST_FILE=e2e/fullstack/lab-first-light.spec.ts node scripts/fullstack/lab.mjs run
+          OLFX_LAB_BROWSER=firefox OLFX_LAB_TEST_FILE=e2e/fullstack/lab-first-light.spec.ts node scripts/fullstack/lab.mjs run
+      - name: Stop discovery lab
+        if: always() && env.SIMULATOR_TOKEN != ''
+        env:
+          OLFX_LAB_ID: discovery
+        run: node scripts/fullstack/lab.mjs stop
+      - name: Test real proxy scrubbing and transport
+        if: env.SIMULATOR_TOKEN != ''
+        env:
+          OLFX_LAB_ID: proxy
+          OLFX_LAB_SCENARIO: tests/fixtures/lab/model-006-follows.json
+        run: |
+          node scripts/fullstack/lab.mjs start
+          node scripts/fullstack/lab.mjs run --grep '@fullstack' --grep-invert 'MEDIA-016|EDIT-009'
+          OLFX_LAB_BROWSER=firefox node scripts/fullstack/lab.mjs run --grep '@fullstack' --grep-invert 'MEDIA-016|EDIT-009'
+      - name: Stop proxy lab
+        if: always() && env.SIMULATOR_TOKEN != ''
+        env:
+          OLFX_LAB_ID: proxy
+        run: node scripts/fullstack/lab.mjs stop
+      - name: Test WiZ Kelvin preview and restore
+        if: env.SIMULATOR_TOKEN != ''
+        env:
+          OLFX_LAB_ID: wizpreview
+          OLFX_LAB_SCENARIO: tests/fixtures/lab/editor-wiz.json
+        run: |
+          node scripts/fullstack/lab.mjs start
+          node scripts/fullstack/lab.mjs run --grep 'EDIT-009 @fullstack'
+          OLFX_LAB_BROWSER=firefox node scripts/fullstack/lab.mjs run --grep 'EDIT-009 @fullstack'
+          node scripts/fullstack/lab.mjs run --grep 'MEDIA-016 @fullstack'
+          node scripts/fullstack/lab.mjs reset
+          OLFX_LAB_BROWSER=firefox node scripts/fullstack/lab.mjs run --grep 'MEDIA-016 @fullstack'
+      - name: Stop WiZ preview lab
+        if: always() && env.SIMULATOR_TOKEN != ''
+        env:
+          OLFX_LAB_ID: wizpreview
         run: node scripts/fullstack/lab.mjs stop
 
   report:
