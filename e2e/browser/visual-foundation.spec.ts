@@ -120,7 +120,7 @@ requirement(
     await openFixtureEditor(page);
     await lanePoint(page, 'Left', 0.3);
     await expect(page.getByLabel('Hex', { exact: true })).toHaveValue('ff0000');
-    await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:03.000');
+    await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:03.000');
     await expect(page.getByLabel('RGB color')).toBeVisible();
     await expect(page.getByLabel('R', { exact: true })).toHaveValue('255');
     await expect(page.getByLabel('G', { exact: true })).toHaveValue('0');

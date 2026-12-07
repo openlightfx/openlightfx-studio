@@ -19,4 +19,6 @@ export * from './effects';
 export * from './effect-insert';
 export * from './preview';
 export * from './scene-cuts';
+export * from './scene-marker-density';
+export * from './lane-label';
 export * from './editor-selection';

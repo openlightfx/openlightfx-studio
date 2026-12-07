@@ -189,9 +189,9 @@ requirement(
     const leftLane = active.lane('left');
     await leftLane.focus();
     await page.keyboard.press('ArrowDown');
-    await expect(page.getByRole('textbox', { name: 'Keyframe time' })).toHaveValue('00:07.000');
+    await expect(page.getByRole('textbox', { name: 'Keyframe time' })).toHaveValue('00:00:07.000');
     await page.keyboard.press('ArrowDown');
-    await expect(page.getByRole('textbox', { name: 'Keyframe time' })).toHaveValue('00:07.300');
+    await expect(page.getByRole('textbox', { name: 'Keyframe time' })).toHaveValue('00:00:07.300');
     await expect(page.getByRole('textbox', { name: 'Keyframe time' })).toBeVisible();
     await page.getByRole('textbox', { name: 'Keyframe time' }).focus();
     expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe(
@@ -256,7 +256,7 @@ requirement(
         await geometryPage.keyboard.press('ArrowDown');
         await geometryPage.keyboard.press('ArrowDown');
         await expect(geometryPage.getByLabel('Keyframe time', { exact: true })).toHaveValue(
-          '00:07.300'
+          '00:00:07.300'
         );
         await expect
           .poll(async () => {

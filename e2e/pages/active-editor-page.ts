@@ -100,5 +100,5 @@ function formatElapsed(timeMs: number): string {
   const minutes = Math.floor((value % 3_600_000) / 60_000);
   const seconds = Math.floor((value % 60_000) / 1000);
   const millis = value % 1000;
-  return `${hours ? `${hours}:` : ''}${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }

@@ -38,7 +38,7 @@ test('ED2-016 @browser cancel routes and teardown discard drafts without recover
     await page.mouse.move(mark.x + mark.width / 2 + ruler.width / 20, mark.y + mark.height / 2, {
       steps: 3,
     });
-    await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:01.500');
+    await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:01.500');
     await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
     expect(await page.locator('html').getAttribute('data-crash-writes')).toBe(initialWrites);
     if (reason === 'Escape') await page.keyboard.press('Escape');
@@ -63,7 +63,8 @@ test('ED2-016 @browser cancel routes and teardown discard drafts without recover
         .getByRole('button', { name: 'Open', exact: true })
         .click();
       await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toBeVisible();
-    } else await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:01.000');
+    } else
+      await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:01.000');
     expect(await editor.exportTrack()).toEqual(before);
     await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   }

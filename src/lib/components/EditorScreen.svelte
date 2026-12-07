@@ -3,6 +3,7 @@
   import { onMount, untrack } from 'svelte';
   import { effectActiveAt, samplePreviewChannel } from '$lib/domain';
   import PluginFramePicker from './PluginFramePicker.svelte';
+  import EditorGoToTime from './editor/EditorGoToTime.svelte';
   import EditorInspector from './editor/EditorInspector.svelte';
   import EditorTimeline from './editor/EditorTimeline.svelte';
   import EffectPicker from './editor/EffectPicker.svelte';
@@ -41,7 +42,7 @@
     readWorkspacePreferences,
     writeWorkspacePreferences,
   } from '$lib/studio/workspace-preferences';
-  import { formatElapsedTime } from '$lib/domain';
+  import { formatElapsedTime, shortenBulbName } from '$lib/domain';
   import { readOverlayPreference, writeOverlayPreference } from '$lib/studio/overlay-preference';
 
   type PreviewState = 'off' | 'starting' | 'on' | 'stopping' | 'error' | 'owned';
@@ -892,9 +893,11 @@
       : (candidates.map(positionLabel).find((label) => label !== 'No position') ?? 'No position');
     if (!selectedRoomId || !routing) return name;
     if (!routed) return name;
+    const roomName = rooms.find((room) => room.id === selectedRoomId)?.name ?? '';
     const bulbNames = routed.bulbIds
       .map((id) => bulbs.find((bulb) => bulb.id === id)?.name)
-      .filter((bulbName): bulbName is string => Boolean(bulbName));
+      .filter((bulbName): bulbName is string => Boolean(bulbName))
+      .map((bulbName) => shortenBulbName(bulbName, roomName));
     const folded = routing.channels
       .filter(
         (entry) =>
@@ -915,7 +918,8 @@
   }
 
   function format(ms: number) {
-    return formatElapsedTime(Math.max(0, Math.round(ms)), true);
+    // Always hh:mm:ss.mmm. Dropping the hours makes 00:54.344 look like 54 minutes.
+    return formatElapsedTime(Math.max(0, Math.round(ms)));
   }
 
   function changeLayout(event: Event) {
@@ -1296,72 +1300,94 @@
       title={watchDisabledReason || 'Save, activate, and open this movie in Emby'}
       onclick={() => void watchInEmby()}>{watching ? 'Preparing…' : 'Watch in Emby'}</button
     >
-    <button
-      class="overlay-toggle"
-      aria-pressed={session.overlayVisible}
-      title={`Toggle visual overlay (${commandChord('overlay-toggle')})`}
-      onclick={() => runCommand('overlay-toggle')}
-      >Overlay {session.overlayVisible ? 'on' : 'off'}</button
-    >
-    {#if rooms.length > 0}
-      <label class="room-picker"
-        >Preview on
-        <select
-          aria-label="Preview room"
-          value={selectedRoomId}
-          onchange={(event) =>
-            void changePreviewRoom((event.currentTarget as HTMLSelectElement).value)}
-        >
-          {#each rooms as room (room.id)}<option value={room.id}>{room.name}</option>{/each}
-        </select>
-      </label>
-    {:else}
-      <button disabled title={roomsLoaded ? 'Set up a room first' : 'Loading rooms…'}
-        >Preview on ▾</button
-      >
-    {/if}
-    <button
-      class="lights-switch"
-      role="switch"
-      aria-checked={previewDesiredOn || previewState === 'on'}
-      aria-describedby="preview-status preview-switch-reason"
-      disabled={!previewDesiredOn && Boolean(previewDisabledReason)}
-      title={previewDesiredOn ? 'Stop preview and restore the room lights' : previewDisabledReason}
-      onclick={() => void toggleLights()}
-      ><span class="switch-track" aria-hidden="true"></span>{previewDesiredOn
-        ? 'Lights on'
-        : 'Lights'}</button
-    >
-    <span id="preview-status" class="preview-status" role="status" aria-live="polite"
-      >{previewStatusText}</span
-    >
-    {#if previewDisabledReason && !previewDesiredOn}
-      <span id="preview-switch-reason" class="preview-reason">{previewDisabledReason}</span>
-    {:else}<span id="preview-switch-reason" class="sr-only"></span>{/if}
     {#if watchError && watchError !== session.alert}<span class="editor-feedback" role="alert"
         >{watchError}</span
       >{/if}
-    <button
-      class="lights-switch"
-      role="switch"
-      aria-label="Room screen"
-      aria-checked={screen.connected}
-      aria-describedby="screen-status"
-      disabled={screen.busy || (!screen.connected && Boolean(screenDisabledReason))}
-      title={screen.connected
-        ? 'Disconnect the screen, pause the movie, and stop room light preview'
-        : screenDisabledReason ||
-          'Play this movie on the room screen and link editor controls. Does not save or activate the track.'}
-      onclick={() => void toggleScreen()}
-      ><span class="switch-track" aria-hidden="true"></span>{screen.busy
-        ? 'Screen…'
-        : screen.connected
-          ? 'Screen on'
-          : 'Screen'}</button
-    >
-    <span id="screen-status" class="preview-status" role="status" aria-live="polite"
-      >{screen.status || screenDisabledReason}</span
-    >
+    <div class="preview-bar" role="group" aria-label="Preview">
+      <button
+        class="overlay-toggle tool-toggle"
+        aria-pressed={session.overlayVisible}
+        aria-label={`Color overlay ${session.overlayVisible ? 'on' : 'off'}`}
+        title={`Color overlay is ${session.overlayVisible ? 'on' : 'off'}. It paints each channel’s color beside the movie and does not drive real bulbs. (${commandChord('overlay-toggle')})`}
+        onclick={() => runCommand('overlay-toggle')}
+        ><span class="switch-track" aria-hidden="true"></span><span class="switch-copy"
+          ><span>Color overlay</span><small aria-hidden="true"
+            >{session.overlayVisible ? 'On — on the preview' : 'Off — on the preview'}</small
+          ></span
+        ></button
+      >
+      {#if rooms.length > 0}
+        <label class="room-picker"
+          >Room
+          <select
+            aria-label="Preview room"
+            value={selectedRoomId}
+            title="Room whose bulbs and screen these switches control"
+            onchange={(event) =>
+              void changePreviewRoom((event.currentTarget as HTMLSelectElement).value)}
+          >
+            {#each rooms as room (room.id)}<option value={room.id}>{room.name}</option>{/each}
+          </select>
+        </label>
+      {:else}
+        <button disabled title={roomsLoaded ? 'Set up a room first' : 'Loading rooms…'}
+          >No room</button
+        >
+      {/if}
+      <button
+        class="lights-switch"
+        role="switch"
+        aria-label={previewDesiredOn ? 'Lights on' : 'Lights'}
+        aria-checked={previewDesiredOn || previewState === 'on'}
+        aria-describedby="preview-status preview-switch-reason"
+        disabled={!previewDesiredOn && Boolean(previewDisabledReason)}
+        title={previewDesiredOn
+          ? 'On. The real bulbs in this room are showing the track. Turn off to restore them.'
+          : previewDisabledReason ||
+            'Off. Turn on to send this track’s colors to the real bulbs in the selected room. This is separate from the color overlay.'}
+        onclick={() => void toggleLights()}
+        ><span class="switch-track" aria-hidden="true"></span><span class="switch-copy"
+          ><span>{previewDesiredOn ? 'Lights on' : 'Lights'}</span><small aria-hidden="true"
+            >real bulbs</small
+          ></span
+        ></button
+      >
+      <span
+        id="preview-status"
+        class="preview-status"
+        role="status"
+        aria-live="polite"
+        title={previewStatusText}>{previewStatusText}</span
+      >
+      {#if previewDisabledReason && !previewDesiredOn}
+        <span id="preview-switch-reason" class="preview-reason">{previewDisabledReason}</span>
+      {:else}<span id="preview-switch-reason" class="sr-only"></span>{/if}
+      <button
+        class="lights-switch"
+        role="switch"
+        aria-label="Room screen"
+        aria-checked={screen.connected}
+        aria-describedby="screen-status"
+        disabled={screen.busy || (!screen.connected && Boolean(screenDisabledReason))}
+        title={screen.connected
+          ? 'On. This movie is playing on the room TV, and play, pause, and seeks stay linked. Turn off to pause the TV and stop bulb preview. This does not save the track.'
+          : screenDisabledReason ||
+            'Off. Turn on to play this movie on the room TV and link play, pause, and seeks. This does not save or activate the track.'}
+        onclick={() => void toggleScreen()}
+        ><span class="switch-track" aria-hidden="true"></span><span class="switch-copy"
+          ><span>{screen.busy ? 'Screen…' : screen.connected ? 'Screen on' : 'Screen'}</span><small
+            aria-hidden="true">{screen.connected ? 'linked to the TV' : 'plays on the TV'}</small
+          ></span
+        ></button
+      >
+      <span
+        id="screen-status"
+        class="preview-status"
+        role="status"
+        aria-live="polite"
+        title={screen.status || screenDisabledReason}>{screen.status || screenDisabledReason}</span
+      >
+    </div>
     <input
       bind:this={fileInput}
       class="file-input"
@@ -1429,87 +1455,132 @@
             }}
           />{/if}
         {#each session.channels as channel (channel.id)}
+          {@const light = session.overlayState(channel.id)}
           <div
             class={`region ${channel.spatialHint}`}
+            class:off={!light.lit}
             data-region={channel.spatialHint}
-            data-overlay-rgb={session.sampleRgb(channel.id)}
+            data-overlay-rgb={light.rgb}
+            data-light={light.lit ? 'on' : 'off'}
             hidden={!session.overlayVisible || session.regionHidden(channel.id)}
-            style={`background:rgba(${session.sampleRgb(channel.id)},.75)`}
+            style={`--light:rgb(${light.rgb})`}
             aria-hidden="true"
           ></div>
         {/each}
       </div>
+      {#if session.overlayVisible}
+        <div class="light-legend" aria-label="Channel colors at the playhead">
+          {#each session.channels as channel (channel.id)}
+            {@const light = session.overlayState(channel.id)}
+            <span class:off={!light.lit} hidden={session.regionHidden(channel.id)}>
+              <i style={light.lit ? `background:rgb(${light.rgb})` : ''}></i>
+              {positionLabel(channel.spatialHint)}
+              {#if !light.lit}<em>off</em>{/if}
+            </span>
+          {/each}
+        </div>
+      {/if}
       <div class="transport">
-        <button
-          aria-label="Previous chapter"
-          disabled={!session.canNavigateChapter(-1) ||
-            (screen.connected && (!screen.ready || !screen.canSeek))}
-          title={session.chapterNavigationReason(-1) ?? 'Previous chapter'}
-          onclick={() => session.navigateChapter(-1)}
-          ><StudioIcon name="rewind" size={17} /><span aria-hidden="true">Ch</span></button
-        >
-        <button
-          aria-label="Skip back 5 seconds"
-          disabled={screen.connected && (!screen.ready || !screen.canSeek)}
-          title="Skip back 5 seconds (Shift+←)"
-          onclick={() => session.skip(-1)}><StudioIcon name="rewind" size={17} />5s</button
-        >
-        <button
-          aria-label="Previous frame"
-          disabled={screen.connected}
-          title={screen.connected
-            ? 'Frame stepping is available with local preview only.'
-            : Number.isFinite(session.media?.proxy.fps) && session.media!.proxy.fps > 0
-              ? 'Previous frame (←)'
-              : 'Previous frame (←; using 24 fps fallback because proxy frame rate is unavailable)'}
-          onclick={() => session.step(-1)}><StudioIcon name="previous" size={17} /></button
-        >
-        <button
-          class="play-button"
-          aria-label={session.playing ? 'Pause' : 'Play'}
-          title={`${session.playing ? 'Pause' : 'Play'} (${commandChord('play-pause')})`}
-          disabled={!session.canPlay}
-          onclick={() => runCommand('play-pause')}
-          ><StudioIcon name={session.playing ? 'pause' : 'play'} size={20} /></button
-        >
-        <button
-          aria-label="Next frame"
-          disabled={screen.connected}
-          title={screen.connected
-            ? 'Frame stepping is available with local preview only.'
-            : Number.isFinite(session.media?.proxy.fps) && session.media!.proxy.fps > 0
-              ? 'Next frame (→)'
-              : 'Next frame (→; using 24 fps fallback because proxy frame rate is unavailable)'}
-          onclick={() => session.step(1)}><StudioIcon name="next" size={17} /></button
-        >
-        <button
-          aria-label="Skip forward 5 seconds"
-          disabled={screen.connected && (!screen.ready || !screen.canSeek)}
-          title="Skip forward 5 seconds (Shift+→)"
-          onclick={() => session.skip(1)}><StudioIcon name="forward" size={17} />5s</button
-        >
-        <button
-          aria-label="Next chapter"
-          disabled={!session.canNavigateChapter(1) ||
-            (screen.connected && (!screen.ready || !screen.canSeek))}
-          title={session.chapterNavigationReason(1) ?? 'Next chapter'}
-          onclick={() => session.navigateChapter(1)}
-          ><span aria-hidden="true">Ch</span><StudioIcon name="forward" size={17} /></button
-        >
-        <time>{timeLabel}</time>
-        <button
-          aria-label="Previous scene"
-          disabled={!session.canNavigateScene(-1)}
-          title={session.sceneNavigationReason(-1) ??
-            `Previous scene (${commandChord('previous-scene')})`}
-          onclick={() => runCommand('previous-scene')}>Previous scene</button
-        >
-        <button
-          aria-label="Next scene"
-          disabled={!session.canNavigateScene(1)}
-          title={session.sceneNavigationReason(1) ?? `Next scene (${commandChord('next-scene')})`}
-          onclick={() => runCommand('next-scene')}>Next scene</button
-        >
+        <div class="transport-group" role="group" aria-label="Playback">
+          <button
+            aria-label="Skip back 5 seconds"
+            disabled={screen.connected && (!screen.ready || !screen.canSeek)}
+            title="Skip back 5 seconds (Shift+←)"
+            onclick={() => session.skip(-1)}><span aria-hidden="true">−5s</span></button
+          >
+          <button
+            aria-label="Previous chapter"
+            disabled={!session.canNavigateChapter(-1) ||
+              (screen.connected && (!screen.ready || !screen.canSeek))}
+            title={session.chapterNavigationReason(-1) ?? 'Previous chapter'}
+            onclick={() => session.navigateChapter(-1)}
+            ><StudioIcon name="rewind" size={17} /><span aria-hidden="true">Ch</span></button
+          >
+          <button
+            aria-label="Previous frame"
+            disabled={screen.connected}
+            title={screen.connected
+              ? 'Frame stepping is available with local preview only.'
+              : Number.isFinite(session.media?.proxy.fps) && session.media!.proxy.fps > 0
+                ? 'Previous frame (←)'
+                : 'Previous frame (←; using 24 fps fallback because proxy frame rate is unavailable)'}
+            onclick={() => session.step(-1)}><StudioIcon name="previous" size={17} /></button
+          >
+          <button
+            class="play-button"
+            aria-label={session.playing ? 'Pause' : 'Play'}
+            title={`${session.playing ? 'Pause' : 'Play'} (${commandChord('play-pause')})`}
+            disabled={!session.canPlay}
+            onclick={() => runCommand('play-pause')}
+            ><StudioIcon name={session.playing ? 'pause' : 'play'} size={20} /></button
+          >
+          <button
+            aria-label="Next frame"
+            disabled={screen.connected}
+            title={screen.connected
+              ? 'Frame stepping is available with local preview only.'
+              : Number.isFinite(session.media?.proxy.fps) && session.media!.proxy.fps > 0
+                ? 'Next frame (→)'
+                : 'Next frame (→; using 24 fps fallback because proxy frame rate is unavailable)'}
+            onclick={() => session.step(1)}><StudioIcon name="next" size={17} /></button
+          >
+          <button
+            aria-label="Next chapter"
+            disabled={!session.canNavigateChapter(1) ||
+              (screen.connected && (!screen.ready || !screen.canSeek))}
+            title={session.chapterNavigationReason(1) ?? 'Next chapter'}
+            onclick={() => session.navigateChapter(1)}
+            ><span aria-hidden="true">Ch</span><StudioIcon name="forward" size={17} /></button
+          >
+          <button
+            aria-label="Skip forward 5 seconds"
+            disabled={screen.connected && (!screen.ready || !screen.canSeek)}
+            title="Skip forward 5 seconds (Shift+→)"
+            onclick={() => session.skip(1)}><span aria-hidden="true">+5s</span></button
+          >
+          <time>{timeLabel}</time>
+        </div>
+        <div class="transport-group" role="group" aria-label="Navigate">
+          <button
+            aria-label="Previous scene"
+            disabled={!session.canNavigateScene(-1)}
+            title={session.sceneNavigationReason(-1) ??
+              `Previous scene (${commandChord('previous-scene')})`}
+            onclick={() => runCommand('previous-scene')}>Previous scene</button
+          >
+          <button
+            aria-label="Next scene"
+            disabled={!session.canNavigateScene(1)}
+            title={session.sceneNavigationReason(1) ?? `Next scene (${commandChord('next-scene')})`}
+            onclick={() => runCommand('next-scene')}>Next scene</button
+          >
+          <button
+            class="tool-toggle"
+            aria-label="All lanes"
+            aria-pressed={!session.activeChannelId}
+            title={session.activeChannelId
+              ? 'Keyframe steps search every lane. Click to limit them to the selected lane.'
+              : 'Keyframe steps search every lane'}
+            onclick={() => session.clearActiveChannel()}>All lanes</button
+          >
+          <button
+            aria-label="Previous keyframe"
+            title={session.canNavigateKeyframe(-1)
+              ? `Previous keyframe (PageUp), ${session.activeChannelId ? 'active lane' : 'all lanes'}`
+              : `No earlier keyframe in ${session.activeChannelId ? 'this lane' : 'any lane'}`}
+            disabled={!session.canNavigateKeyframe(-1)}
+            onclick={() => session.navigateKeyframe(-1)}>Previous key</button
+          >
+          <button
+            aria-label="Next keyframe"
+            title={session.canNavigateKeyframe(1)
+              ? `Next keyframe (PageDown), ${session.activeChannelId ? 'active lane' : 'all lanes'}`
+              : `No later keyframe in ${session.activeChannelId ? 'this lane' : 'any lane'}`}
+            disabled={!session.canNavigateKeyframe(1)}
+            onclick={() => session.navigateKeyframe(1)}>Next key</button
+          >
+          <EditorGoToTime {session} />
+        </div>
       </div>
       {#if session.sceneCutBusy || session.sceneCuts?.status === 'running'}
         <p class="scene-cut-status" role="status">
@@ -2002,22 +2073,60 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    flex: 0 0 auto;
     white-space: nowrap;
+  }
+  .room-picker select {
+    width: auto;
+    min-width: 8rem;
   }
   .spacer {
     flex: 1;
   }
+  .preview-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+  }
+  .switch-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    line-height: 1.15;
+    text-align: left;
+  }
+  .switch-copy small {
+    color: var(--text-subtle);
+    font-size: 10px;
+    font-weight: 550;
+  }
   .lights-switch,
   .overlay-toggle {
-    border-color: transparent;
-    background: transparent;
+    border-color: var(--border);
+    background: var(--surface2);
     white-space: nowrap;
+  }
+  .overlay-toggle[aria-pressed='true'] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .overlay-toggle[aria-pressed='true'] .switch-track {
+    background: var(--accent);
+  }
+  .overlay-toggle[aria-pressed='true'] .switch-track::after {
+    transform: translateX(12px);
+    background: var(--on-accent);
   }
   .preview-status,
   .preview-reason {
-    max-width: 190px;
+    max-width: 220px;
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--text-muted);
     font-size: 11px;
     line-height: 1.3;
@@ -2108,49 +2217,87 @@
   .region {
     position: absolute;
     z-index: 1;
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
+    background: var(--light);
     pointer-events: none;
-    mix-blend-mode: screen;
+  }
+  .region.off {
+    background: transparent;
+    border: 1px dashed color-mix(in srgb, var(--text-muted) 70%, transparent);
   }
   .SPATIAL_LEFT {
-    top: 8%;
-    left: 4%;
-    width: 16%;
-    height: 16%;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 8px;
   }
   .SPATIAL_CENTER,
   .SPATIAL_BEHIND_SCREEN {
-    top: 8%;
-    left: 42%;
-    width: 16%;
-    height: 16%;
+    top: 0;
+    left: 30%;
+    width: 40%;
+    height: 8px;
   }
   .SPATIAL_RIGHT {
-    top: 8%;
-    right: 4%;
-    width: 16%;
-    height: 16%;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    width: 8px;
   }
   .SPATIAL_SURROUND_LEFT {
-    bottom: 8%;
-    left: 4%;
-    width: 18%;
-    height: 16%;
+    bottom: 0;
+    left: 0;
+    width: 34%;
+    height: 8px;
   }
   .SPATIAL_SURROUND_RIGHT {
-    bottom: 8%;
-    right: 4%;
-    width: 18%;
-    height: 16%;
+    bottom: 0;
+    right: 0;
+    width: 34%;
+    height: 8px;
   }
   .SPATIAL_AMBIENT,
   .SPATIAL_CEILING,
   .SPATIAL_FLOOR {
-    bottom: 2%;
-    left: 22%;
-    width: 56%;
-    height: 10%;
+    inset: 0;
+    background: transparent;
+    box-shadow: inset 0 0 0 7px var(--light);
+  }
+  .SPATIAL_AMBIENT.off,
+  .SPATIAL_CEILING.off,
+  .SPATIAL_FLOOR.off {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 55%, transparent);
+  }
+  .light-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 6px 2px 0;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+  .light-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .light-legend i {
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+  }
+  .light-legend .off i {
+    background: repeating-linear-gradient(
+      -45deg,
+      transparent,
+      transparent 2px,
+      var(--border-strong) 2px,
+      var(--border-strong) 3px
+    );
+  }
+  .light-legend em {
+    color: var(--text-subtle);
+    font-style: normal;
   }
   .play-reason {
     position: absolute;
@@ -2164,13 +2311,21 @@
     justify-content: center;
     align-items: center;
     flex-wrap: wrap;
-    gap: 7px;
-    padding: 10px 0;
+    gap: 8px 16px;
+    padding: 8px 0 4px;
+  }
+  .transport-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
   }
   .transport time {
-    font: 11px var(--font-mono);
-    color: var(--text-muted);
-    margin-left: 8px;
+    font: 12px var(--font-mono);
+    color: var(--text);
+    margin-left: 4px;
+    white-space: nowrap;
   }
   .scene-cut-status {
     margin: 0 0 8px;
@@ -2187,6 +2342,15 @@
   }
   .transport button:hover:not(:disabled) {
     background: var(--surface2);
+  }
+  .transport button[aria-pressed='true'] {
+    color: var(--on-accent);
+    border-color: transparent;
+    background: var(--accent);
+    font-weight: 650;
+  }
+  .transport button[aria-pressed='true']:hover:not(:disabled) {
+    background: var(--accent-hover);
   }
   .transport .play-button {
     background: var(--text);

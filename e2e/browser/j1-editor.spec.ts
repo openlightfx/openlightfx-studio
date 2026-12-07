@@ -209,7 +209,7 @@ requirement(
     await openEditor(page);
     await addKeyframe(page);
     const time = await page.getByLabel('Keyframe time').inputValue();
-    await page.getByLabel('Go to time').fill(`00:${time}`);
+    await page.getByLabel('Go to time').fill(time);
     await page.getByLabel('Go to time').press('Enter');
     await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toHaveAttribute(
       'aria-valuenow',
@@ -271,7 +271,7 @@ requirement(
     await time.fill('00:00:02.500');
     await time.blur();
     await expect(
-      page.getByRole('button', { name: 'Marker Opening at 00:02.500', exact: true })
+      page.getByRole('button', { name: 'Marker Opening at 00:00:02.500', exact: true })
     ).toBeVisible();
     await expect.poll(() => persisted.markers).toHaveLength(1);
     expect(persisted.markers[0]).toMatchObject({ label: 'Opening', timeMs: 2500, kind: 'manual' });
@@ -281,7 +281,7 @@ requirement(
     await page.getByRole('slider', { name: 'Timeline ruler' }).focus();
     await page.keyboard.press('Control+z');
     await expect(
-      page.getByRole('button', { name: 'Marker Opening at 00:02.500', exact: true })
+      page.getByRole('button', { name: 'Marker Opening at 00:00:02.500', exact: true })
     ).toBeVisible();
     await expect.poll(() => persisted.markers).toHaveLength(1);
   }
@@ -505,7 +505,7 @@ requirement(
     await expect(
       page.getByRole('status').filter({ hasText: 'Set up a room to preview on your lights' })
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Preview on ▾' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'No room' })).toBeDisabled();
     await expect(page.getByRole('switch', { name: 'Lights' })).toBeDisabled();
     await addKeyframe(page);
     await page.getByRole('button', { name: 'File' }).click();

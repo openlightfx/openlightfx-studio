@@ -27,6 +27,7 @@ function fixture() {
       'zoomFitSelection',
       'zoomFrameDetail',
       'navigateScene',
+      'navigateKeyframe',
       'selectAllKeyframes',
       'clearSelection',
       'toggleOverlay',
@@ -279,6 +280,19 @@ describe('ED2-006 @unit editor command registry', () => {
           dispatchEditorCommand(event(key, { ctrlKey: true }), { ...context, target: scopedTarget })
         ).toBe(false);
     }
+  });
+
+  it('keeps keyframe stepping available from the transport controls', () => {
+    const session = fixture();
+    session.canNavigateKeyframe = () => true;
+    const target = {
+      matches: () => false,
+      closest: (selector: string) => (selector.includes('.transport') ? {} : null),
+      tagName: 'BUTTON',
+    } as unknown as HTMLElement;
+    const chord = event('PageUp');
+    expect(dispatchEditorCommand(chord, { session, target, modal: false, menu: false })).toBe(true);
+    expect(session.navigateKeyframe).toHaveBeenCalledWith(-1);
   });
 
   it('registers Fit selection as disabled without selected keyframes', () => {

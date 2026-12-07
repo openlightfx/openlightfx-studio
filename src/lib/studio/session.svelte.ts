@@ -2385,6 +2385,14 @@ export class StudioSession {
     this.edit(patchKeyframes(this.draftTrack ?? this.track, this.selection, { interpolation }));
   }
 
+  setPower(powerOn: boolean): void {
+    if (!this.track || !this.selection.length) return;
+    this.edit(
+      patchKeyframes(this.draftTrack ?? this.track, this.selection, { powerOn }),
+      'Set power'
+    );
+  }
+
   private nudgeRun = false;
 
   finishNudgeRun(cancel = false): void {
@@ -2550,14 +2558,19 @@ export class StudioSession {
     return anySolo && !this.solo[channelId];
   }
 
-  sampleRgb(channelId: string): string {
+  overlayState(channelId: string): { rgb: string; lit: boolean } {
     const track = this.draftTrack ?? this.track;
-    if (!track) return '0,0,0';
+    if (!track) return { rgb: '0,0,0', lit: false };
     const sample = overlaySample(
       track.keyframes.filter((kf) => kf.channelId === channelId),
       this.playheadMs
     );
-    return displayedRgb(sample);
+    const lit = sample.brightness > 0 && (sample.powerOn || sample.r + sample.g + sample.b > 0);
+    return { rgb: displayedRgb(sample), lit };
+  }
+
+  sampleRgb(channelId: string): string {
+    return this.overlayState(channelId).rgb;
   }
 
   cancelEyedrop(): void {
