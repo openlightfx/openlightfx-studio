@@ -277,9 +277,9 @@
   </aside>
   <main>
     <section class="page-intro">
-      <p class="eyebrow">A place for every light</p>
+      <p class="eyebrow">Lights and Rooms</p>
       <h1>{fresh && rooms.length === 0 ? 'Set up a room' : 'Your room'}</h1>
-      <p>Choose your screen. Place your lights. Studio takes care of the connections.</p>
+      <p>Choose your screen. Place your lights. Drag and drop. Can change later</p>
     </section>
     {#if conflict}<div class="dialog-backdrop">
         <dialog open aria-labelledby="conflict-title" class="unsaved-dialog">

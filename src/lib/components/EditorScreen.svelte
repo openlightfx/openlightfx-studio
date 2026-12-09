@@ -1420,7 +1420,7 @@
         onclick={() => runCommand('overlay-toggle')}
         ><span class="switch-track" aria-hidden="true"></span><span class="switch-copy"
           ><span>Color overlay</span><small aria-hidden="true"
-            >{session.overlayVisible ? 'On — on the preview' : 'Off — on the preview'}</small
+            >{session.overlayVisible ? '' : ''}</small
           ></span
         ></button
       >
@@ -1456,7 +1456,7 @@
         onclick={() => void toggleLights()}
         ><span class="switch-track" aria-hidden="true"></span><span class="switch-copy"
           ><span>{previewDesiredOn ? 'Lights on' : 'Lights'}</span><small aria-hidden="true"
-            >real bulbs</small
+            ></small
           ></span
         ></button
       >
@@ -1484,7 +1484,7 @@
         onclick={() => void toggleScreen()}
         ><span class="switch-track" aria-hidden="true"></span><span class="switch-copy"
           ><span>{screen.busy ? 'Screen…' : screen.connected ? 'Screen on' : 'Screen'}</span><small
-            aria-hidden="true">{screen.connected ? 'linked to the TV' : 'plays on the TV'}</small
+            aria-hidden="true">{screen.connected ? '' : ''}</small
           ></span
         ></button
       >

@@ -149,11 +149,10 @@
   <StudioHeader current="bulbs" />
   <main>
     <section class="intro page-intro">
-      <p class="eyebrow">Your lighting, connected</p>
+      <p class="eyebrow">ENUMERATE YOUR BULBS</p>
       <h1>{bulbs.length === 0 ? 'Set up your bulbs' : 'Your bulbs'}</h1>
       <p>
-        Find each light, identify which one it is, and give it a name you will recognize. Your bulb
-        list is saved on this Emby server.
+        Find each light, identify which one it is, and give it a name you will recognize later.
       </p>
       {#if rooms.length === 0 && bulbs.length === 0}
         <p class="first-run">
