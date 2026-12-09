@@ -1756,10 +1756,7 @@ export class StudioSession {
       primaryId: created.id,
     });
     this.activeChannelId = channel;
-    this.edit(
-      { ...this.track, keyframes: [...this.track.keyframes, created] },
-      `Keyframe at ${time} ms on channel ${channel}`
-    );
+    this.edit({ ...this.track, keyframes: [...this.track.keyframes, created] });
   }
 
   addAtPlayhead(): void {
