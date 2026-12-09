@@ -218,7 +218,8 @@ requirement(
     await expect
       .poll(() => page.locator('video').evaluate((node) => (node as HTMLVideoElement).currentTime))
       .toBeCloseTo(3, 2);
-    await page.getByRole('button', { name: 'Add keyframe', exact: true }).click();
+    await page.getByLabel('Go to time').blur();
+    await page.keyboard.press('k');
     const downloaded = page.waitForEvent('download');
     await fileMenu(page, '^Export');
     const file = await downloaded;

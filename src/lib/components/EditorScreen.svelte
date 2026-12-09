@@ -1179,6 +1179,15 @@
                   }}>Delete keyframe <span>{commandChord('delete')}</span></button
                 >
                 <button
+                  role="menuitemcheckbox"
+                  aria-checked={session.snapEnabled}
+                  title="Snap drags to nearby keyframes, scene cuts, and ruler marks. Hold Alt to bypass."
+                  onclick={() => {
+                    menu = '';
+                    session.setSnapEnabled(!session.snapEnabled);
+                  }}>{session.snapEnabled ? '✓ ' : ''}Snap to track <span></span></button
+                >
+                <button
                   role="menuitem"
                   disabled={!session.track ||
                     !session.item ||
@@ -2082,7 +2091,7 @@
   }
   .menu {
     position: absolute;
-    z-index: 5;
+    z-index: 15;
     top: 100%;
     left: 0;
     min-width: 230px;

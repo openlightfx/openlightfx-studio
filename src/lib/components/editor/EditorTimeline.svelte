@@ -806,47 +806,6 @@
   onlostpointercapture={endPointerGesture}
 >
   <div class="timeline-main">
-    <p class="tools-hint" aria-hidden="true">Track and keyframes · scroll for more</p>
-    <div class="timeline-tools" role="region" aria-label="Timeline controls">
-      <div class="tool-group" role="group" aria-label="Track">
-        <span class="group-label">Track</span>
-        <label
-          class="snap-toggle"
-          title="Snap drags to nearby keyframes, scene cuts, and ruler marks"
-          ><input
-            type="checkbox"
-            aria-label="Magnetic snapping"
-            checked={session.snapEnabled}
-            onchange={(event) =>
-              session.setSnapEnabled((event.currentTarget as HTMLInputElement).checked)}
-          />Snap</label
-        >
-      </div>
-      <div class="tool-group" role="group" aria-label="Keyframes">
-        <span class="group-label">Keyframes</span>
-        <button
-          disabled={!session.activeChannelId}
-          title={session.activeChannelId ? 'Add at the playhead (K)' : 'Select a lane first'}
-          onclick={() => session.addAtPlayhead()}>Add keyframe</button
-        >
-        <button
-          aria-label="Nudge earlier"
-          disabled={!session.selection.length}
-          title={session.selection.length
-            ? 'Nudge selected keyframes one frame earlier (,)'
-            : 'Select keyframes first'}
-          onclick={() => session.nudgeSelection(-1)}>‹ frame</button
-        >
-        <button
-          aria-label="Nudge later"
-          disabled={!session.selection.length}
-          title={session.selection.length
-            ? 'Nudge selected keyframes one frame later (.)'
-            : 'Select keyframes first'}
-          onclick={() => session.nudgeSelection(1)}>frame ›</button
-        >
-      </div>
-    </div>
     <div
       class="timeline-scroll"
       role="region"
@@ -1358,73 +1317,7 @@
     min-height: 0;
     padding: 8px 8px 8px 16px;
   }
-  .tools-hint {
-    display: none;
-  }
-  .timeline-tools {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    height: auto;
-    min-height: 36px;
-    min-width: 0;
-    flex: 0 0 auto;
-  }
-  .tool-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding-right: 8px;
-    border-right: 1px solid var(--border);
-  }
-  .tool-group:last-child {
-    border-right: 0;
-  }
-  .group-label {
-    color: var(--text-subtle);
-    font-size: 10px;
-    font-weight: 650;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-  .snap-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: 0 0 auto;
-    min-height: 32px;
-    padding: 0 8px;
-    white-space: nowrap;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--surface2);
-  }
-  .snap-toggle:has(input:checked) {
-    color: var(--on-accent);
-    border-color: transparent;
-    background: var(--accent);
-    font-weight: 650;
-  }
   @media (max-width: 750px) {
-    .tools-hint {
-      display: block;
-      margin: 0 0 4px;
-      color: var(--text-muted);
-      font-size: 11px;
-    }
-    .timeline-tools {
-      height: auto;
-      max-height: 108px;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      align-content: flex-start;
-      min-height: 36px;
-      flex: 0 0 auto;
-      flex-wrap: wrap;
-    }
     .timeline-scroll {
       height: auto;
       min-height: 0;
@@ -1647,12 +1540,6 @@
     cursor: ew-resize;
   }
   @media (max-width: 500px) {
-    .timeline-tools {
-      height: auto;
-      min-height: 36px;
-      flex-wrap: wrap;
-      justify-content: flex-start;
-    }
     .timeline-scroll {
       height: auto;
       min-height: 0;
