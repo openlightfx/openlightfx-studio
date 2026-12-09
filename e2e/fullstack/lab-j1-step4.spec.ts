@@ -637,9 +637,7 @@ requirement(
     await expect(
       page.locator('.inspector').getByRole('heading', { name: 'Left', exact: true })
     ).toBeVisible();
-    const solo = page.getByRole('button', { name: 'Solo Left', exact: true });
-    await solo.click();
-    await expect(solo).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Solo Left', exact: true })).toHaveCount(0);
   }
 );
 

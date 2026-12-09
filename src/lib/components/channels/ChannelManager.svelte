@@ -9,10 +9,6 @@
   import GroupDialog from './GroupDialog.svelte';
   import type { ChannelGroup } from '$lib/types/index.js';
 
-  // Solo/mute state (local UI state, not persisted in track)
-  let soloSet = $state<Set<string>>(new Set());
-  let muteSet = $state<Set<string>>(new Set());
-
   // Dialog state
   let showAddDialog = $state(false);
   let showTemplateDialog = $state(false);
@@ -87,33 +83,6 @@
       .split('_')
       .map((w) => w.charAt(0) + w.slice(1).toLowerCase())
       .join(' ');
-  }
-
-  // Solo/mute handlers (STU-055 additive solo)
-  function toggleSolo(channelId: string) {
-    const next = new Set(soloSet);
-    if (next.has(channelId)) {
-      next.delete(channelId);
-    } else {
-      next.add(channelId);
-    }
-    soloSet = next;
-  }
-
-  function toggleMute(channelId: string) {
-    const next = new Set(muteSet);
-    if (next.has(channelId)) {
-      next.delete(channelId);
-    } else {
-      next.add(channelId);
-    }
-    muteSet = next;
-  }
-
-  function isChannelAudible(channelId: string): boolean {
-    if (muteSet.has(channelId)) return false;
-    if (soloSet.size > 0 && !soloSet.has(channelId)) return false;
-    return true;
   }
 
   // Context menu
@@ -290,13 +259,11 @@
   <!-- Channel list -->
   <div class="flex-1 overflow-y-auto">
     {#each channels as channel, index (channel.id)}
-      {@const audible = isChannelAudible(channel.id)}
       {@const channelGroups = channelGroupMap.get(channel.id) ?? []}
       {@const isActive = timelineStore.selection.activeChannelId === channel.id}
       <div
         class="group flex items-center gap-1.5 border-b border-surface2/50 px-2 py-1.5 transition-colors
           {isActive ? 'bg-accent/10' : 'hover:bg-surface2/50'}
-          {!audible ? 'opacity-40' : ''}
           {dragOverIndex === index ? 'border-t-2 border-t-accent' : ''}"
         draggable="true"
         role="button"
@@ -358,32 +325,6 @@
           {#if spatialLabel(channel.spatialHint)}
             <Badge text={spatialLabel(channel.spatialHint)} />
           {/if}
-        </div>
-
-        <!-- Solo / Mute buttons -->
-        <div class="flex flex-shrink-0 items-center gap-0.5">
-          <button
-            class="flex h-5 w-5 items-center justify-center rounded text-2xs font-bold transition-colors
-              {soloSet.has(channel.id)
-              ? 'bg-accent text-white'
-              : 'text-textMuted/60 hover:bg-surface2 hover:text-text-base'}"
-            title={soloSet.has(channel.id) ? 'Unsolo' : 'Solo'}
-            onclick={(e: MouseEvent) => {
-              e.stopPropagation();
-              toggleSolo(channel.id);
-            }}>S</button
-          >
-          <button
-            class="flex h-5 w-5 items-center justify-center rounded text-2xs font-bold transition-colors
-              {muteSet.has(channel.id)
-              ? 'bg-danger/80 text-white'
-              : 'text-textMuted/60 hover:bg-surface2 hover:text-text-base'}"
-            title={muteSet.has(channel.id) ? 'Unmute' : 'Mute'}
-            onclick={(e: MouseEvent) => {
-              e.stopPropagation();
-              toggleMute(channel.id);
-            }}>M</button
-          >
         </div>
 
         <!-- Three-dot menu -->

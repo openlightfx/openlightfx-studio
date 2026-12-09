@@ -57,11 +57,7 @@ for (const width of [1280, 390]) {
           .getByRole('complementary', { name: 'Inspector' })
           .getByRole('heading', { name: 'Right', exact: true })
       ).toBeVisible();
-      for (const action of ['Solo Right', 'Mute Right']) {
-        const control = right.getByRole('button', { name: action, exact: true });
-        await control.click();
-        await expect(control).toHaveAttribute('aria-pressed', 'true');
-      }
+      await expect(right.getByRole('button', { name: /^Solo |^Mute / })).toHaveCount(0);
       const counts = await page
         .locator('.lane-canvas')
         .evaluateAll((nodes) =>

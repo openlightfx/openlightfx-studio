@@ -288,12 +288,8 @@
     {#if fields.count === 1 && Math.abs(Math.round(session.playheadMs) - selected.timestampMs) >= 1}
       <p class="playhead-gap">
         Playhead is at {format(session.playheadMs)}
-        <button
-          type="button"
-          onclick={() => {
-            session.seek(selected.timestampMs);
-            session.revealNavigationPosition(selected.timestampMs);
-          }}>Jump playhead here</button
+        <button type="button" onclick={() => session.seek(selected.timestampMs)}
+          >Jump playhead here</button
         >
       </p>
     {/if}

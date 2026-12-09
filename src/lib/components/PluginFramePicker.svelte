@@ -102,12 +102,15 @@
     padding: 6px;
     color: var(--on-video);
     background: var(--overlay-bg);
+    /* The hint sits on the frame. Clicks pass through so a color can be sampled under it. */
+    pointer-events: none;
   }
   .source-time {
     display: block;
     font-variant-numeric: tabular-nums;
   }
   .instructions button {
+    pointer-events: auto;
     padding: 6px 9px;
     color: var(--text);
     background: var(--surface2);

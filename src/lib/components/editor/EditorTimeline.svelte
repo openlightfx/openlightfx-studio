@@ -1,9 +1,8 @@
 <script lang="ts">
   import TimelineLane from '../TimelineLane.svelte';
   import EffectStrip from './EffectStrip.svelte';
-  import EditorMarkers from './EditorMarkers.svelte';
-  import EditorAuditionRange from './EditorAuditionRange.svelte';
   import ContextMenuComponent from '$lib/components/shared/ContextMenu.svelte';
+  import StudioIcon from '$lib/components/shared/StudioIcon.svelte';
   import type { ContextMenu } from '$lib/types/ui';
   import { onDestroy, onMount, untrack } from 'svelte';
   import {
@@ -37,23 +36,15 @@
   import type { StudioSession } from '$lib/studio/session.svelte';
   import { commandForId, commandEnabledReason } from '$lib/studio/editor-commands';
 
-  let {
-    session,
-    laneDescription,
-    format,
-    onLayout,
-    onEffectSelected,
-    onCloseMenus,
-    onGestureChange,
-  } = $props<{
-    session: StudioSession;
-    laneDescription: (channel: Channel) => string;
-    format: (ms: number) => string;
-    onLayout: (event: Event) => void;
-    onEffectSelected: (id: string) => void;
-    onCloseMenus: () => void;
-    onGestureChange: (active: boolean) => void;
-  }>();
+  let { session, laneDescription, format, onEffectSelected, onCloseMenus, onGestureChange } =
+    $props<{
+      session: StudioSession;
+      laneDescription: (channel: Channel) => string;
+      format: (ms: number) => string;
+      onEffectSelected: (id: string) => void;
+      onCloseMenus: () => void;
+      onGestureChange: (active: boolean) => void;
+    }>();
   let timelineContainer = $state<HTMLDivElement>();
   let ruler: HTMLDivElement;
   let headerWidth = $state(240);
@@ -99,6 +90,7 @@
   });
   let pan: { pointerId: number; startX: number; scrollX: number; target: HTMLElement } | null =
     null;
+  let rulerScrubId: number | null = null;
   const activePointers = new Set<number>();
   const pointerTargets = new Map<number, HTMLElement>();
   const duration = $derived(Math.max(session.durationMs(), 1));
@@ -236,7 +228,7 @@
       (max: number, label: string) => Math.max(max, context.measureText(label).width),
       0
     );
-    const next = Math.round(Math.max(220, Math.min(380, widest + 96)));
+    const next = Math.round(Math.max(220, Math.min(380, widest + 28)));
     if (next === headerWidth) return;
     headerWidth = next;
     if (timelineContainer) session.laneWidth = Math.max(1, timelineContainer.clientWidth - next);
@@ -311,10 +303,6 @@
       );
       const anchor = gesture.track.keyframes.find((key) => key.id === gesture.keyframeId);
       const targets: SnapTarget[] = [
-        ...[session.auditionRange.startMs, session.auditionRange.endMs].flatMap(
-          (timeMs): SnapTarget[] =>
-            timeMs == null ? [] : [{ timeMs, kind: 'boundary', label: 'Range boundary' }]
-        ),
         { timeMs: session.playheadMs, kind: 'playhead', label: 'Playhead' },
         { timeMs: 0, kind: 'boundary', label: 'Movie start' },
         { timeMs: duration, kind: 'boundary', label: 'Movie end' },
@@ -422,6 +410,10 @@
       }
     }
     if (event.type === 'pointerup') session.flushSeek();
+    if (rulerScrubId === event.pointerId) {
+      rulerScrubId = null;
+      if (event.type === 'pointerup') session.revealPlayhead();
+    }
     if (laneGesture?.pointerId === event.pointerId) {
       if (event.type === 'pointerup') finishLaneGesture(event);
       else {
@@ -462,6 +454,7 @@
   }
   export function cancelGesture() {
     pan = null;
+    rulerScrubId = null;
     if (markerDrag) {
       if (markerDrag.started) session.status = 'Gesture cancelled';
       markerDrag = null;
@@ -488,20 +481,6 @@
     pointerTargets.clear();
     activePointers.clear();
     onGestureChange(false);
-  }
-  function revealPlayhead() {
-    session.manualFollowSuspended = false;
-    session.followPlayhead = true;
-    const x = session.playheadMs * session.pxPerMs;
-    if (timelineContainer)
-      timelineContainer.scrollLeft = Math.max(
-        0,
-        Math.min(
-          timelineContainer.scrollWidth - timelineContainer.clientWidth,
-          x - timelineContainer.clientWidth / 2
-        )
-      );
-    if (timelineContainer) session.scrollX = timelineContainer.scrollLeft;
   }
   function beginFadeGesture(event: PointerEvent, key: Keyframe) {
     if (event.button !== 0 || !session.track) return;
@@ -826,475 +805,429 @@
   onpointercancel={endPointerGesture}
   onlostpointercapture={endPointerGesture}
 >
-  <EffectStrip {session} />
-  <p class="tools-hint" aria-hidden="true">Track, keyframes, and view · scroll for more</p>
-  <div class="timeline-tools" role="region" aria-label="Timeline controls">
-    <div class="tool-group" role="group" aria-label="Track">
-      <span class="group-label">Track</span>
-      <label class="layout-picker"
-        >Layout
-        <select
-          aria-label="Track layout"
-          title="Ambient is one channel. 2.0 is left and right. 3.0 adds center. 5.0 surround adds surround left and surround right."
-          value={session.track?.metadata.channelLayout ?? 'LAYOUT_2_0'}
-          onchange={onLayout}
+  <div class="timeline-main">
+    <p class="tools-hint" aria-hidden="true">Track and keyframes · scroll for more</p>
+    <div class="timeline-tools" role="region" aria-label="Timeline controls">
+      <div class="tool-group" role="group" aria-label="Track">
+        <span class="group-label">Track</span>
+        <label
+          class="snap-toggle"
+          title="Snap drags to nearby keyframes, scene cuts, and ruler marks"
+          ><input
+            type="checkbox"
+            aria-label="Magnetic snapping"
+            checked={session.snapEnabled}
+            onchange={(event) =>
+              session.setSnapEnabled((event.currentTarget as HTMLInputElement).checked)}
+          />Snap</label
         >
-          <option value="LAYOUT_AMBIENT">Ambient</option>
-          <option value="LAYOUT_2_0">2.0 stereo</option>
-          <option value="LAYOUT_3_0">3.0 (L C R)</option>
-          <option value="LAYOUT_5_0">5.0 surround</option>
-        </select>
-      </label>
-      <label class="snap-toggle" title="Snap drags to nearby keyframes, scene cuts, and ruler marks"
-        ><input
-          type="checkbox"
-          aria-label="Magnetic snapping"
-          checked={session.snapEnabled}
-          onchange={(event) =>
-            session.setSnapEnabled((event.currentTarget as HTMLInputElement).checked)}
-        />Snap</label
-      >
-      <label class="spacing-picker" title="Minimum time between keyframes on the same lane"
-        >Min spacing
-        <select
-          aria-label="Minimum cue spacing"
-          value={String(session.minSpacingMs)}
-          onchange={(event) => session.setSpacing((event.currentTarget as HTMLSelectElement).value)}
+      </div>
+      <div class="tool-group" role="group" aria-label="Keyframes">
+        <span class="group-label">Keyframes</span>
+        <button
+          disabled={!session.activeChannelId}
+          title={session.activeChannelId ? 'Add at the playhead (K)' : 'Select a lane first'}
+          onclick={() => session.addAtPlayhead()}>Add keyframe</button
         >
-          <option value="0">None</option>
-          <option value="100">100 ms</option>
-          <option value="200">200 ms</option>
-          <option value="1000">1 s</option>
-        </select>
-      </label>
+        <button
+          aria-label="Nudge earlier"
+          disabled={!session.selection.length}
+          title={session.selection.length
+            ? 'Nudge selected keyframes one frame earlier (,)'
+            : 'Select keyframes first'}
+          onclick={() => session.nudgeSelection(-1)}>‹ frame</button
+        >
+        <button
+          aria-label="Nudge later"
+          disabled={!session.selection.length}
+          title={session.selection.length
+            ? 'Nudge selected keyframes one frame later (.)'
+            : 'Select keyframes first'}
+          onclick={() => session.nudgeSelection(1)}>frame ›</button
+        >
+      </div>
     </div>
-    <div class="tool-group" role="group" aria-label="Keyframes">
-      <span class="group-label">Keyframes</span>
-      <button
-        disabled={!session.activeChannelId}
-        title={session.activeChannelId ? 'Add at the playhead (K)' : 'Select a lane first'}
-        onclick={() => session.addAtPlayhead()}>Add keyframe</button
-      >
-      <button
-        aria-label="Nudge earlier"
-        disabled={!session.selection.length}
-        title={session.selection.length
-          ? 'Nudge selected keyframes one frame earlier (,)'
-          : 'Select keyframes first'}
-        onclick={() => session.nudgeSelection(-1)}>‹ frame</button
-      >
-      <button
-        aria-label="Nudge later"
-        disabled={!session.selection.length}
-        title={session.selection.length
-          ? 'Nudge selected keyframes one frame later (.)'
-          : 'Select keyframes first'}
-        onclick={() => session.nudgeSelection(1)}>frame ›</button
-      >
-    </div>
-    <div class="tool-group" role="group" aria-label="Timeline view">
-      <span class="group-label">View</span>
-      <span class="zoom-label" id="timeline-zoom-label">Zoom</span>
-      <button aria-label="Zoom out" title="Zoom out ([)" onclick={() => session.zoomKey('[', false)}
-        >−</button
-      >
-      <button aria-label="Zoom in" title="Zoom in (])" onclick={() => session.zoomKey(']', false)}
-        >+</button
-      >
-      <button aria-label="Fit movie" title="Show the whole movie" onclick={fitTimeline}
-        >Fit movie</button
-      >
-      <button
-        aria-label="Fit selection"
-        disabled={!session.selection.length}
-        title={session.selection.length
-          ? 'Zoom until the selected keyframes fill the timeline'
-          : 'Select one or more keyframes first'}
-        onclick={() => runTimelineCommand('zoom-fit-selection')}>Fit selection</button
-      >
-      <button
-        aria-label="Frame detail"
-        title="Zoom until one proxy frame is one pixel wide"
-        onclick={() => runTimelineCommand('zoom-frame-detail')}>Frame detail</button
-      >
-      <button
-        class="tool-toggle"
-        aria-label="Follow playhead"
-        aria-pressed={session.followPlayhead}
-        title={session.followPlayhead
-          ? 'On. The timeline scrolls to keep the playhead in view. Turn off to look around.'
-          : 'Off. Turn on to keep the playhead in view while playing.'}
-        onclick={() => (session.followPlayhead = !session.followPlayhead)}>Follow playhead</button
-      >
-      <button
-        aria-label="Reveal playhead"
-        title="Scroll once so the playhead is visible, and turn follow back on"
-        onclick={revealPlayhead}>Reveal playhead</button
-      >
-    </div>
-  </div>
-  <div class="timeline-extras" role="group" aria-label="Additional timeline tools">
-    <EditorAuditionRange {session} />
-    <EditorMarkers {session} />
-  </div>
-  <div
-    class="timeline-scroll"
-    role="region"
-    aria-label="Timeline scroll area"
-    bind:this={timelineContainer}
-    onscroll={() => {
-      if (timelineContainer) {
-        session.scrollX = timelineContainer.scrollLeft;
-        visibleWidth = timelineContainer.clientWidth;
-      }
-    }}
-  >
     <div
-      class="ruler"
-      style={`--proxy-horizon:${proxyProcessedWidth}px;width:${timelineWidth}px;margin-left:${headerWidth}px`}
-      bind:this={ruler}
-      role="slider"
-      aria-label="Timeline ruler"
-      aria-valuemin="0"
-      aria-valuemax={duration}
-      aria-valuenow={Math.round(session.playheadMs)}
-      aria-valuetext={`${format(Math.round(session.playheadMs))}; ${session.media?.proxy.state === 'failed' ? 'proxy unavailable' : !session.media || session.media.proxy.state === 'missing' ? 'proxy not built' : `proxy processed through ${format(proxyProcessedMs)}`}`}
-      tabindex="0"
-      onpointerdown={(event) => {
-        beginPan(event);
-        // Middle button pans; right button opens the scene marker menu without moving the playhead.
-        if (event.button === 1 || event.button === 2) return;
-        beginPointerGesture(event.currentTarget as HTMLElement, event);
-        scrub(event);
-      }}
-      oncontextmenu={openRulerMenu}
-      onpointermove={(event) => {
-        if (event.buttons & 1) scrub(event);
-      }}
-      onkeydown={(event) => {
-        if ((event.key === 'PageUp' || event.key === 'PageDown') && !event.shiftKey) {
-          event.preventDefault();
-          event.stopPropagation();
-          session.navigateKeyframe(event.key === 'PageUp' ? -1 : 1);
-          return;
-        }
-        if (event.key === 'Home' || event.key === 'End') {
-          event.preventDefault();
-          event.stopPropagation();
-          session.seekBoundary(event.key === 'End');
-          return;
-        }
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-          event.preventDefault();
-          event.stopPropagation();
-          if (event.shiftKey) session.skip(event.key === 'ArrowLeft' ? -1 : 1);
-          else session.step(event.key === 'ArrowLeft' ? -1 : 1);
+      class="timeline-scroll"
+      role="region"
+      aria-label="Timeline scroll area"
+      bind:this={timelineContainer}
+      onscroll={() => {
+        if (timelineContainer) {
+          session.scrollX = timelineContainer.scrollLeft;
+          visibleWidth = timelineContainer.clientWidth;
         }
       }}
     >
-      {#if session.auditionRange.startMs != null && session.auditionRange.endMs != null && !session.loopReason}
-        <div
-          class="audition-highlight"
-          aria-hidden="true"
-          style={`left:${session.auditionRange.startMs * session.pxPerMs}px;width:${(session.auditionRange.endMs - session.auditionRange.startMs) * session.pxPerMs}px`}
-        ></div>
-      {/if}
-      {#each chapterMarkers as chapter (chapter.timeMs)}
-        <button
-          type="button"
-          class="chapter-marker"
-          aria-label={`Chapter ${chapter.title} at ${format(chapter.timeMs)}`}
-          title={`${chapter.title} · ${format(chapter.timeMs)}`}
-          style={`left:${chapter.timeMs * session.pxPerMs}px`}
-          onpointerdown={(event) => event.stopPropagation()}
-          onclick={(event) => {
-            event.stopPropagation();
-            session.seek(chapter.timeMs);
-          }}>C</button
-        >
-      {/each}
-      {#each presentedScenes as handle (handle.key)}
-        {@const timeMs = handleTime(handle)}
-        <button
-          type="button"
-          class="scene-handle"
-          class:cluster={handle.cluster > 1}
-          class:user={handle.source === 'marker'}
-          class:selected={session.selectedMarkerId === handle.id}
-          class:dragging={markerDragPreview?.key === handle.key}
-          aria-label={handle.cluster > 1
-            ? `${handle.cluster} scene cuts near ${format(timeMs)}`
-            : handle.source === 'cut'
-              ? `Scene transition at ${format(timeMs)}`
-              : `Marker ${handle.label} at ${format(timeMs)}`}
-          title={handle.cluster > 1
-            ? `${handle.cluster} scene cuts near ${format(timeMs)}. Zoom in to edit one.`
-            : `${handle.label} · ${format(timeMs)}\nDrag to move · right-click for options`}
-          style={`left:${timeMs * session.pxPerMs}px`}
-          onpointerdown={(event) => {
-            if (handle.cluster > 1) return;
-            beginMarkerDrag(event, handle);
-          }}
-          onclick={(event) => {
-            event.stopPropagation();
-            if (suppressMarkerClick) {
-              suppressMarkerClick = false;
-              return;
-            }
-            session.selectedMarkerId = handle.id;
-            session.seek(handle.timeMs);
-          }}
-          oncontextmenu={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            openSceneHandleMenu(event.clientX, event.clientY, handle);
-          }}
-          onkeydown={(event) => {
-            if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-              event.preventDefault();
-              event.stopPropagation();
-              const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-              openSceneHandleMenu(rect.left, rect.bottom, handle);
-            } else if (event.key === 'Delete' || event.key === 'Backspace') {
-              event.preventDefault();
-              event.stopPropagation();
-              deleteSceneHandle(handle);
-            }
-          }}
-        ></button>
-      {/each}
-      {#each ticks as tick (tick.timeMs)}
-        <span
-          class:major={tick.major}
-          class="tick"
-          aria-hidden="true"
-          style={`left:${tick.timeMs * session.pxPerMs}px`}
-          >{#if tick.major && (duration - tick.timeMs) * session.pxPerMs >= labelWidth}{format(
-              tick.timeMs
-            )}{/if}</span
-        >
-      {/each}
-    </div>
-    {#if snapGuide}
       <div
-        class="snap-guide"
-        role="status"
-        style={`left:${headerWidth + snapGuide.timeMs * session.pxPerMs}px;height:${30 + session.channels.length * 40}px`}
-      >
-        <span>{snapGuide.label} {format(snapGuide.timeMs)}</span>
-      </div>
-    {/if}
-    {#each chapterMarkers as chapter (chapter.timeMs)}
-      <i
-        class="chapter-line"
-        aria-hidden="true"
-        title={`${chapter.title} · ${format(chapter.timeMs)}`}
-        style={`left:${headerWidth + chapter.timeMs * session.pxPerMs}px;height:${30 + session.channels.length * 40}px`}
-      ></i>
-    {/each}
-    {#each presentedScenes.filter((handle) => handle.guide) as handle (handle.key)}
-      {@const timeMs = handleTime(handle)}
-      <i
-        class={handle.source === 'cut' ? 'scene-cut' : 'scene-marker-line'}
-        class:dragging={markerDragPreview?.key === handle.key}
-        aria-hidden="true"
-        title={`${handle.label} ${format(timeMs)}`}
-        style={`left:${headerWidth + timeMs * session.pxPerMs}px;height:${session.channels.length * 40}px`}
-      ></i>
-    {/each}
-    <i
-      class="playhead"
-      aria-hidden="true"
-      style={`left:${headerWidth + session.playheadMs * session.pxPerMs}px;height:${30 + session.channels.length * 40}px`}
-    ></i>
-    {#each session.channels as channel (channel.id)}
-      {@const laneKeyframes =
-        renderedTrack?.keyframes.filter(
-          (keyframe: Keyframe) => keyframe.channelId === channel.id
-        ) ?? []}
-      <div
-        class="lane-row"
+        class="ruler-row"
         style={`width:${timelineWidth + headerWidth}px;--timeline-header-width:${headerWidth}px`}
       >
-        <div
-          class="lane-header"
-          role="group"
-          aria-label={`${channel.displayName} channel controls`}
-        >
+        <div class="zoom-rail" role="group" aria-label="Timeline zoom">
           <button
-            class="lane-name"
-            oncontextmenu={(event) => {
-              event.preventDefault();
-              onCloseMenus();
-              session.menuChannel = channel.id;
-            }}
-            onkeydown={(event) => {
-              if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-                event.preventDefault();
-                session.menuChannel = channel.id;
-              }
-            }}
-            title={laneDescription(channel)}
-            onclick={() => {
-              session.clearSelection();
-              onEffectSelected('');
-              session.activeChannelId = channel.id;
-            }}>{laneDescription(channel)}</button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out ([)"
+            onclick={() => session.zoomKey('[', false)}>−</button
           >
           <button
             type="button"
-            aria-label={`Solo ${channel.displayName}`}
-            aria-pressed={Boolean(session.solo[channel.id])}
-            title={session.solo[channel.id]
-              ? `Solo is on. Only ${channel.displayName} is sent to the bulbs. Click to preview every lane.`
-              : `Solo. Preview only ${channel.displayName} on the bulbs. The other lanes stay in the timeline.`}
-            onclick={() => session.toggleSolo(channel.id)}>S</button
+            aria-label="Zoom in"
+            title="Zoom in (])"
+            onclick={() => session.zoomKey(']', false)}>+</button
           >
           <button
             type="button"
-            aria-label={`Mute ${channel.displayName}`}
-            aria-pressed={Boolean(session.mute[channel.id])}
-            title={session.mute[channel.id]
-              ? `Mute is on. ${channel.displayName} is left out of light preview. Click to include it.`
-              : `Mute. Leave ${channel.displayName} out of light preview. The lane stays editable.`}
-            onclick={() => session.toggleMute(channel.id)}>M</button
+            class="zoom-icon"
+            aria-label="Fit movie"
+            title="Show the whole movie"
+            onclick={fitTimeline}><StudioIcon name="fit-movie" size={14} /></button
+          >
+          <button
+            type="button"
+            class="zoom-icon"
+            aria-label="Fit selection"
+            disabled={!session.selection.length}
+            title={session.selection.length
+              ? 'Zoom until the selected keyframes fill the timeline'
+              : 'Select one or more keyframes first'}
+            onclick={() => runTimelineCommand('zoom-fit-selection')}
+            ><StudioIcon name="fit-selection" size={14} /></button
+          >
+          <button
+            type="button"
+            class="zoom-icon"
+            aria-label="Frame detail"
+            title="Zoom until one proxy frame is one pixel wide"
+            onclick={() => runTimelineCommand('zoom-frame-detail')}
+            ><StudioIcon name="fit-frame" size={14} /></button
           >
         </div>
         <div
-          class="lane"
-          style={`--proxy-horizon:${proxyProcessedWidth}px`}
-          role="presentation"
-          ondragover={acceptEffectDrag}
-          ondrop={(event) => dropEffect(event, channel.id)}
-          oncontextmenu={(event) => {
-            event.preventDefault();
-            session.menuChannel = channel.id;
-          }}
+          class="ruler"
+          style={`--proxy-horizon:${proxyProcessedWidth}px;width:${timelineWidth}px`}
+          bind:this={ruler}
+          role="slider"
+          aria-label="Timeline ruler"
+          aria-valuemin="0"
+          aria-valuemax={duration}
+          aria-valuenow={Math.round(session.playheadMs)}
+          aria-valuetext={`${format(Math.round(session.playheadMs))}; ${session.media?.proxy.state === 'failed' ? 'proxy unavailable' : !session.media || session.media.proxy.state === 'missing' ? 'proxy not built' : `proxy processed through ${format(proxyProcessedMs)}`}`}
+          tabindex="0"
           onpointerdown={(event) => {
             beginPan(event);
-            if (event.target === event.currentTarget) beginLane(event, channel.id);
+            // Middle button pans; right button opens the scene marker menu without moving the playhead.
+            if (event.button === 1 || event.button === 2) return;
+            rulerScrubId = event.pointerId;
+            beginPointerGesture(event.currentTarget as HTMLElement, event);
+            scrub(event);
+          }}
+          oncontextmenu={openRulerMenu}
+          onpointermove={(event) => {
+            if (event.buttons & 1) scrub(event);
+          }}
+          onkeydown={(event) => {
+            if ((event.key === 'PageUp' || event.key === 'PageDown') && !event.shiftKey) {
+              event.preventDefault();
+              event.stopPropagation();
+              session.navigateKeyframe(event.key === 'PageUp' ? -1 : 1);
+              return;
+            }
+            if (event.key === 'Home' || event.key === 'End') {
+              event.preventDefault();
+              event.stopPropagation();
+              session.seekBoundary(event.key === 'End');
+              return;
+            }
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.shiftKey) session.skip(event.key === 'ArrowLeft' ? -1 : 1);
+              else session.step(event.key === 'ArrowLeft' ? -1 : 1);
+            }
           }}
         >
-          <TimelineLane
-            frames={laneKeyframes}
-            scale={session.pxPerMs}
-            scroll={session.scrollX}
-            width={session.laneWidth}
-            selected={session.selection}
-            label={channel.displayName}
-            defaultRgb={displayedRgb({
-              ...channel.defaultColor,
-              brightness: channel.defaultBrightness,
-            })}
-            processedThroughMs={laneProcessedMs}
-            choose={(event, id) => chooseKeyframe(event, id)}
-            begin={beginDiamond}
-            beginBlank={(event) => beginLane(event, channel.id)}
-          />
-          {#if session.track?.keyframes.length === 0}
-            <span class="lane-empty">Click to add a keyframe</span>
-          {/if}
-          {#each session.track?.effects.filter((effect: EffectKeyframe) => effect.channelId === channel.id) ?? [] as effect (effect.id)}
-            <div
-              class="effect-block"
-              style={`left:${timeToContentX(effect.timestampMs, session.pxPerMs, duration) ?? 0}px;width:${Math.max(24, effect.durationMs * session.pxPerMs)}px`}
-            >
-              <button
-                type="button"
-                class="effect-body"
-                aria-label={`${effect.effectType} effect at ${format(effect.timestampMs)}`}
-                title="Drag to move. Use the edge to change duration."
-                onpointerdown={(event) => {
-                  onEffectSelected(effect.id);
-                  session.clearSelection();
-                  session.activeChannelId = channel.id;
-                  beginEffectGesture(event, effect.id, 'move', effect);
-                }}
-                onclick={(event) => {
-                  event.stopPropagation();
-                  onEffectSelected(effect.id);
-                  session.clearSelection();
-                  session.activeChannelId = channel.id;
-                }}>{effect.effectType}</button
-              >
-              <button
-                type="button"
-                class="effect-resize"
-                aria-label={`Resize ${effect.effectType}`}
-                title="Drag to change duration"
-                onpointerdown={(event) => beginEffectGesture(event, effect.id, 'resize', effect)}
-              ></button>
-            </div>
-          {/each}
-          <!-- Only the focused selection gets a DOM focus target; all marks are canvas pixels. -->
-          {#each laneKeyframes
-            .filter((frame: Keyframe) => frame.id === session.primarySelectionId)
-            .slice(0, 1) as keyframe (keyframe.id)}
-            {#if session.selection.length === 1 && keyframe.interpolation === 'LINEAR'}
-              <button
-                class="fade-handle"
-                aria-label="Incoming fade start"
-                title="Drag incoming fade start; use Fade length in Inspector for an exact duration"
-                style={`left:${Math.max(0, keyframe.timestampMs - keyframe.transitionMs) * session.pxPerMs}px`}
-                onpointerdown={(event) => beginFadeGesture(event, keyframe)}
-                onkeydown={(event) => {
-                  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    const delta =
-                      Math.round(1000 / (session.media?.proxy.fps ?? 24)) *
-                      (event.shiftKey ? 10 : 1);
-                    session.setTransition(
-                      String(
-                        Math.max(
-                          0,
-                          Math.min(
-                            keyframe.timestampMs,
-                            keyframe.transitionMs + (event.key === 'ArrowLeft' ? delta : -delta)
-                          )
-                        )
-                      )
-                    );
-                  }
-                }}>↔</button
-              >
-            {/if}
+          {#each chapterMarkers as chapter (chapter.timeMs)}
             <button
-              class="diamond"
-              aria-label={`${channel.displayName} keyframe at ${format(keyframe.timestampMs)}`}
-              class:selected={session.selection.includes(keyframe.id)}
-              aria-pressed="true"
-              tabindex="0"
-              style={`left:${timeToContentX(keyframe.timestampMs, session.pxPerMs, duration) ?? 0}px;background:transparent`}
-              onpointerdown={(event) => beginDiamond(event, keyframe.id)}
+              type="button"
+              class="chapter-marker"
+              aria-label={`Chapter ${chapter.title} at ${format(chapter.timeMs)}`}
+              title={`${chapter.title} · ${format(chapter.timeMs)}`}
+              style={`left:${chapter.timeMs * session.pxPerMs}px`}
+              onpointerdown={(event) => event.stopPropagation()}
               onclick={(event) => {
                 event.stopPropagation();
-                if (event.detail === 0) chooseKeyframe(event, keyframe.id);
+                session.seek(chapter.timeMs);
+              }}>C</button
+            >
+          {/each}
+          {#each presentedScenes as handle (handle.key)}
+            {@const timeMs = handleTime(handle)}
+            <button
+              type="button"
+              class="scene-handle"
+              class:cluster={handle.cluster > 1}
+              class:user={handle.source === 'marker'}
+              class:selected={session.selectedMarkerId === handle.id}
+              class:dragging={markerDragPreview?.key === handle.key}
+              aria-label={handle.cluster > 1
+                ? `${handle.cluster} scene cuts near ${format(timeMs)}`
+                : handle.source === 'cut'
+                  ? `Scene transition at ${format(timeMs)}`
+                  : `Marker ${handle.label} at ${format(timeMs)}`}
+              title={handle.cluster > 1
+                ? `${handle.cluster} scene cuts near ${format(timeMs)}. Zoom in to edit one.`
+                : `${handle.label} · ${format(timeMs)}\nDrag to move · right-click for options`}
+              style={`left:${timeMs * session.pxPerMs}px`}
+              onpointerdown={(event) => {
+                if (handle.cluster > 1) return;
+                beginMarkerDrag(event, handle);
+              }}
+              onclick={(event) => {
+                event.stopPropagation();
+                if (suppressMarkerClick) {
+                  suppressMarkerClick = false;
+                  return;
+                }
+                session.selectedMarkerId = handle.id;
+                session.seek(handle.timeMs);
+              }}
+              oncontextmenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                openSceneHandleMenu(event.clientX, event.clientY, handle);
+              }}
+              onkeydown={(event) => {
+                if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+                  openSceneHandleMenu(rect.left, rect.bottom, handle);
+                } else if (event.key === 'Delete' || event.key === 'Backspace') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  deleteSceneHandle(handle);
+                }
               }}
             ></button>
           {/each}
+          {#each ticks as tick (tick.timeMs)}
+            <span
+              class:major={tick.major}
+              class="tick"
+              aria-hidden="true"
+              style={`left:${tick.timeMs * session.pxPerMs}px`}
+              >{#if tick.major && (duration - tick.timeMs) * session.pxPerMs >= labelWidth}{format(
+                  tick.timeMs
+                )}{/if}</span
+            >
+          {/each}
         </div>
       </div>
-    {/each}
-    {#if marqueeRect}
-      {@const left = Math.max(session.scrollX, Math.min(marqueeRect.x0, marqueeRect.x1))}
-      {@const right = Math.min(
-        session.scrollX + session.laneWidth,
-        Math.max(marqueeRect.x0, marqueeRect.x1)
-      )}
-      {@const top = Math.max(0, Math.min(marqueeRect.y0, marqueeRect.y1))}
-      {@const bottom = Math.min(
-        session.channels.length * 40,
-        Math.max(marqueeRect.y0, marqueeRect.y1)
-      )}
-      <div
-        class="selection-rectangle"
-        role="img"
-        aria-label="Selection rectangle"
-        style={`left:${headerWidth + left}px;top:${30 + top}px;width:${Math.max(0, right - left)}px;height:${Math.max(0, bottom - top)}px`}
-      ></div>
-    {/if}
+      {#if snapGuide}
+        <div
+          class="snap-guide"
+          role="status"
+          style={`left:${headerWidth + snapGuide.timeMs * session.pxPerMs}px;height:${30 + session.channels.length * 40}px`}
+        >
+          <span>{snapGuide.label} {format(snapGuide.timeMs)}</span>
+        </div>
+      {/if}
+      {#each chapterMarkers as chapter (chapter.timeMs)}
+        <i
+          class="chapter-line"
+          aria-hidden="true"
+          title={`${chapter.title} · ${format(chapter.timeMs)}`}
+          style={`left:${headerWidth + chapter.timeMs * session.pxPerMs}px;height:${30 + session.channels.length * 40}px`}
+        ></i>
+      {/each}
+      {#each presentedScenes.filter((handle) => handle.guide) as handle (handle.key)}
+        {@const timeMs = handleTime(handle)}
+        <i
+          class={handle.source === 'cut' ? 'scene-cut' : 'scene-marker-line'}
+          class:dragging={markerDragPreview?.key === handle.key}
+          aria-hidden="true"
+          title={`${handle.label} ${format(timeMs)}`}
+          style={`left:${headerWidth + timeMs * session.pxPerMs}px;height:${session.channels.length * 40}px`}
+        ></i>
+      {/each}
+      <i
+        class="playhead"
+        aria-hidden="true"
+        style={`left:${headerWidth + session.playheadMs * session.pxPerMs}px;height:${30 + session.channels.length * 40}px`}
+      ></i>
+      {#each session.channels as channel (channel.id)}
+        {@const laneKeyframes =
+          renderedTrack?.keyframes.filter(
+            (keyframe: Keyframe) => keyframe.channelId === channel.id
+          ) ?? []}
+        <div
+          class="lane-row"
+          style={`width:${timelineWidth + headerWidth}px;--timeline-header-width:${headerWidth}px`}
+        >
+          <div
+            class="lane-header"
+            role="group"
+            aria-label={`${channel.displayName} channel controls`}
+          >
+            <button
+              class="lane-name"
+              oncontextmenu={(event) => {
+                event.preventDefault();
+                onCloseMenus();
+                session.menuChannel = channel.id;
+              }}
+              onkeydown={(event) => {
+                if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+                  event.preventDefault();
+                  session.menuChannel = channel.id;
+                }
+              }}
+              title={laneDescription(channel)}
+              onclick={() => {
+                session.clearSelection();
+                onEffectSelected('');
+                session.activeChannelId = channel.id;
+              }}>{laneDescription(channel)}</button
+            >
+          </div>
+          <div
+            class="lane"
+            style={`--proxy-horizon:${proxyProcessedWidth}px`}
+            role="presentation"
+            ondragover={acceptEffectDrag}
+            ondrop={(event) => dropEffect(event, channel.id)}
+            oncontextmenu={(event) => {
+              event.preventDefault();
+              session.menuChannel = channel.id;
+            }}
+            onpointerdown={(event) => {
+              beginPan(event);
+              if (event.target === event.currentTarget) beginLane(event, channel.id);
+            }}
+          >
+            <TimelineLane
+              frames={laneKeyframes}
+              scale={session.pxPerMs}
+              scroll={session.scrollX}
+              width={session.laneWidth}
+              selected={session.selection}
+              label={channel.displayName}
+              defaultRgb={displayedRgb({
+                ...channel.defaultColor,
+                brightness: channel.defaultBrightness,
+              })}
+              processedThroughMs={laneProcessedMs}
+              choose={(event, id) => chooseKeyframe(event, id)}
+              begin={beginDiamond}
+              beginBlank={(event) => beginLane(event, channel.id)}
+            />
+            {#if session.track?.keyframes.length === 0}
+              <span class="lane-empty">Click to add a keyframe</span>
+            {/if}
+            {#each session.track?.effects.filter((effect: EffectKeyframe) => effect.channelId === channel.id) ?? [] as effect (effect.id)}
+              <div
+                class="effect-block"
+                style={`left:${timeToContentX(effect.timestampMs, session.pxPerMs, duration) ?? 0}px;width:${Math.max(24, effect.durationMs * session.pxPerMs)}px`}
+              >
+                <button
+                  type="button"
+                  class="effect-body"
+                  aria-label={`${effect.effectType} effect at ${format(effect.timestampMs)}`}
+                  title="Drag to move. Use the edge to change duration."
+                  onpointerdown={(event) => {
+                    onEffectSelected(effect.id);
+                    session.clearSelection();
+                    session.activeChannelId = channel.id;
+                    beginEffectGesture(event, effect.id, 'move', effect);
+                  }}
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    onEffectSelected(effect.id);
+                    session.clearSelection();
+                    session.activeChannelId = channel.id;
+                  }}>{effect.effectType}</button
+                >
+                <button
+                  type="button"
+                  class="effect-resize"
+                  aria-label={`Resize ${effect.effectType}`}
+                  title="Drag to change duration"
+                  onpointerdown={(event) => beginEffectGesture(event, effect.id, 'resize', effect)}
+                ></button>
+              </div>
+            {/each}
+            <!-- Only the focused selection gets a DOM focus target; all marks are canvas pixels. -->
+            {#each laneKeyframes
+              .filter((frame: Keyframe) => frame.id === session.primarySelectionId)
+              .slice(0, 1) as keyframe (keyframe.id)}
+              {#if session.selection.length === 1 && keyframe.interpolation === 'LINEAR'}
+                <button
+                  class="fade-handle"
+                  aria-label="Incoming fade start"
+                  title="Drag incoming fade start; use Fade length in Inspector for an exact duration"
+                  style={`left:${Math.max(0, keyframe.timestampMs - keyframe.transitionMs) * session.pxPerMs}px`}
+                  onpointerdown={(event) => beginFadeGesture(event, keyframe)}
+                  onkeydown={(event) => {
+                    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const delta =
+                        Math.round(1000 / (session.media?.proxy.fps ?? 24)) *
+                        (event.shiftKey ? 10 : 1);
+                      session.setTransition(
+                        String(
+                          Math.max(
+                            0,
+                            Math.min(
+                              keyframe.timestampMs,
+                              keyframe.transitionMs + (event.key === 'ArrowLeft' ? delta : -delta)
+                            )
+                          )
+                        )
+                      );
+                    }
+                  }}>↔</button
+                >
+              {/if}
+              <button
+                class="diamond"
+                aria-label={`${channel.displayName} keyframe at ${format(keyframe.timestampMs)}`}
+                class:selected={session.selection.includes(keyframe.id)}
+                aria-pressed="true"
+                tabindex="0"
+                style={`left:${timeToContentX(keyframe.timestampMs, session.pxPerMs, duration) ?? 0}px;background:transparent`}
+                onpointerdown={(event) => beginDiamond(event, keyframe.id)}
+                onclick={(event) => {
+                  event.stopPropagation();
+                  if (event.detail === 0) chooseKeyframe(event, keyframe.id);
+                }}
+              ></button>
+            {/each}
+          </div>
+        </div>
+      {/each}
+      {#if marqueeRect}
+        {@const left = Math.max(session.scrollX, Math.min(marqueeRect.x0, marqueeRect.x1))}
+        {@const right = Math.min(
+          session.scrollX + session.laneWidth,
+          Math.max(marqueeRect.x0, marqueeRect.x1)
+        )}
+        {@const top = Math.max(0, Math.min(marqueeRect.y0, marqueeRect.y1))}
+        {@const bottom = Math.min(
+          session.channels.length * 40,
+          Math.max(marqueeRect.y0, marqueeRect.y1)
+        )}
+        <div
+          class="selection-rectangle"
+          role="img"
+          aria-label="Selection rectangle"
+          style={`left:${headerWidth + left}px;top:${30 + top}px;width:${Math.max(0, right - left)}px;height:${Math.max(0, bottom - top)}px`}
+        ></div>
+      {/if}
+    </div>
   </div>
+  <EffectStrip {session} />
   <ContextMenuComponent menu={markerMenu} onclose={() => (markerMenu = null)} />
 </section>
 
@@ -1313,14 +1246,6 @@
     z-index: 3;
     cursor: ew-resize;
     touch-action: none;
-  }
-  .audition-highlight {
-    position: absolute;
-    top: 0;
-    height: 100%;
-    border-inline: 2px solid var(--accent);
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    pointer-events: none;
   }
   /* Scene marker handles sit in a thin strip along the ruler's bottom edge so the
      timecode labels at the top stay readable. The button is the hit area; ::before is the notch. */
@@ -1414,34 +1339,27 @@
     min-height: 32px;
     padding: 6px 10px;
   }
-  select {
-    min-height: 34px;
-    padding: 6px 10px;
-  }
   .timeline {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    align-items: stretch;
     grid-column: 1 / -1;
     min-width: 0;
     min-height: 0;
     border-top: 1px solid var(--border-strong);
     background: var(--surface);
-    padding: 8px 16px;
+    padding: 0;
+  }
+  .timeline-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    padding: 8px 8px 8px 16px;
   }
   .tools-hint {
     display: none;
-  }
-  .timeline-extras {
-    display: flex;
-    flex: 0 0 auto;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 0 16px;
-    max-height: 120px;
-    overflow: auto;
-  }
-  .timeline-extras > :global(details[open]) {
-    flex-basis: 100%;
   }
   .timeline-tools {
     display: flex;
@@ -1465,32 +1383,21 @@
   .tool-group:last-child {
     border-right: 0;
   }
-  .group-label,
-  .zoom-label {
+  .group-label {
     color: var(--text-subtle);
     font-size: 10px;
     font-weight: 650;
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
-  .layout-picker,
-  .spacing-picker,
   .snap-toggle {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     flex: 0 0 auto;
-    white-space: nowrap;
-  }
-  .layout-picker select,
-  .spacing-picker select {
-    width: auto;
-    min-width: 8.75rem;
-    flex: 0 0 auto;
-  }
-  .snap-toggle {
     min-height: 32px;
     padding: 0 8px;
+    white-space: nowrap;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
     background: var(--surface2);
@@ -1501,35 +1408,12 @@
     background: var(--accent);
     font-weight: 650;
   }
-  .tool-toggle[aria-pressed='true'] {
-    color: var(--on-accent);
-    border-color: transparent;
-    background: var(--accent);
-    font-weight: 650;
-  }
-  .timeline :global(summary) {
-    justify-content: flex-start;
-    min-height: 28px;
-    padding: 2px 0;
-    border: 0;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 12px;
-    font-weight: 550;
-  }
-  .timeline :global(summary:hover) {
-    background: transparent;
-    color: var(--text);
-  }
   @media (max-width: 750px) {
     .tools-hint {
       display: block;
       margin: 0 0 4px;
       color: var(--text-muted);
       font-size: 11px;
-    }
-    .tool-group[aria-label='Timeline view'] {
-      order: -1;
     }
     .timeline-tools {
       height: auto;
@@ -1556,6 +1440,48 @@
   }
   .timeline-scroll:active {
     cursor: grabbing;
+  }
+  .ruler-row {
+    display: flex;
+    align-items: stretch;
+    height: 30px;
+  }
+  .zoom-rail {
+    position: sticky;
+    left: 0;
+    z-index: 5;
+    display: flex;
+    flex: 0 0 var(--timeline-header-width);
+    align-items: center;
+    gap: 2px;
+    width: var(--timeline-header-width);
+    height: 30px;
+    padding: 0 4px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .zoom-rail button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    min-width: 22px;
+    height: 22px;
+    min-height: 22px;
+    padding: 0;
+    color: var(--text);
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    line-height: 1;
+  }
+  .zoom-rail button:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .zoom-rail button:disabled {
+    opacity: 0.45;
   }
   .ruler {
     height: 30px;
@@ -1638,7 +1564,7 @@
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 2px;
+    border-right: 1px solid var(--border);
   }
   .lane-name {
     display: block;
@@ -1650,12 +1576,6 @@
     white-space: nowrap;
     border: 0;
     background: transparent;
-  }
-  .lane-header button[aria-pressed='true'] {
-    color: var(--on-accent);
-    border-color: transparent;
-    background: var(--accent);
-    font-weight: 700;
   }
   .lane {
     touch-action: none;

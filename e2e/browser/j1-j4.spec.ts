@@ -7,6 +7,7 @@ import {
   openFixtureEditor,
   lanePoint,
   menu,
+  openTrackSettings,
   seekFraction,
   reloadWithUnsaved,
 } from '../harness/browser';
@@ -661,9 +662,11 @@ requirement(
   'MODEL-001 @browser a layout fixes channel identity and order instead of free-form templates',
   async ({ page }) => {
     await openFixtureEditor(page, { empty: true });
+    await openTrackSettings(page);
     await page
       .getByRole('combobox', { name: 'Track layout', exact: true })
       .selectOption('LAYOUT_5_0');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     expect((await exported(page)).channels.map((channel) => channel.id)).toEqual([
       'left',
       'center',
@@ -678,44 +681,39 @@ requirement(
   'EDIT-014 @browser layouts add dark channels without exposing arbitrary channel creation',
   async ({ page }) => {
     await openFixtureEditor(page, { empty: true });
+    await openTrackSettings(page);
     await page
       .getByRole('combobox', { name: 'Track layout', exact: true })
       .selectOption('LAYOUT_3_0');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     const track = await exported(page);
     expect(track.channels.map((channel) => channel.id)).toEqual(['left', 'center', 'right']);
     expect(track.keyframes).toHaveLength(0);
   }
 );
 requirement(
-  'CHAN-004 @browser header and context menu mute and solo change the preview channel states',
+  'CHAN-004 @browser preview sends every channel and the editor has no solo or mute controls',
   async ({ page }) => {
     const backend = await openFixtureEditor(page, { rooms: [room] });
     await seekFraction(page, 0.3);
     await page.getByRole('switch', { name: 'Lights', exact: true }).click();
     await expect.poll(() => backend.previewFrames.length).toBeGreaterThan(0);
-    await page.getByRole('button', { name: 'Solo Left', exact: true }).click();
-    await expect
-      .poll(
-        () =>
-          backend.previewFrames.at(-1)?.states.find((state: any) => state.channelId === 'right')
-            ?.brightness
-      )
-      .toBe(0);
+    const states = backend.previewFrames.at(-1)?.states ?? [];
+    expect(states.find((state: any) => state.channelId === 'left')?.brightness).toBeGreaterThan(0);
+    expect(states.find((state: any) => state.channelId === 'right')?.brightness).toBeGreaterThan(0);
+    await expect(page.getByRole('button', { name: /^Solo / })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^Mute / })).toHaveCount(0);
     await page.getByRole('group', { name: 'Right channel controls' }).click({ button: 'right' });
-    await page.getByRole('menuitemcheckbox', { name: 'Mute Right' }).click();
-    await expect(page.getByRole('button', { name: 'Mute Right', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true'
-    );
+    await expect(page.getByRole('menuitem', { name: 'Add effect' })).toBeVisible();
+    await expect(page.getByRole('menuitemcheckbox')).toHaveCount(0);
     await page.getByRole('switch', { name: 'Lights on', exact: true }).click();
   }
 );
 requirement(
-  'CHAN-006 @browser editor mute and solo are not serialized into the track',
+  'CHAN-006 @browser the editor has no solo or mute state to serialize',
   async ({ page }) => {
     await openFixtureEditor(page);
-    await page.getByRole('button', { name: 'Mute Right', exact: true }).click();
-    await page.getByRole('button', { name: 'Solo Left', exact: true }).click();
+    await expect(page.getByRole('button', { name: /^(Solo|Mute) / })).toHaveCount(0);
     const track = await exported(page);
     expect(track).not.toHaveProperty('mute');
     expect(track).not.toHaveProperty('solo');
@@ -947,9 +945,11 @@ requirement(
       mimeType: 'application/octet-stream',
       buffer: Buffer.from(encodeTrack(track)),
     });
+    await openTrackSettings(page);
     await expect(page.getByRole('combobox', { name: 'Track layout', exact: true })).toHaveValue(
       'LAYOUT_3_0'
     );
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     expect((await exported(page)).channels.map((channel) => channel.id)).toEqual([
       'left',
       'center',

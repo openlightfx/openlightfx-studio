@@ -117,12 +117,6 @@ import { failedProxyMessage, proxyPlayReason, seekPastHorizon } from '$lib/studi
 import { setPendingImport, takePendingImport } from '$lib/studio/pending-import';
 import { framePosition } from '$lib/studio/frame-position';
 import { LatestSeekScheduler } from '$lib/studio/latest-seek';
-import {
-  AuditionLoop,
-  emptyAuditionRange,
-  restoreAuditionRange,
-  rangeReason,
-} from '$lib/domain/audition-range';
 
 import { openRecoveryDatabase, RECOVERY_STORE as STORE } from '$lib/studio/recovery-database';
 const FPS = 24;
@@ -215,14 +209,11 @@ export class StudioSession {
     seek(positionMs: number, final?: boolean): void;
     flushSeek(): void;
   } | null>(null);
-  auditionRange = $state(emptyAuditionRange());
-  private auditionLoop = new AuditionLoop();
-  private loopSuspendedForNavigation = false;
   videoReady = $state(false);
   pxPerMs = $state(INITIAL_PX_PER_MS);
   scrollX = $state(0);
   fit = $state(false);
-  followPlayhead = $state(true);
+  /** Set while the person pans the timeline, so playback does not yank the view back. */
   manualFollowSuspended = $state(false);
   laneWidth = $state(600);
   selection = $state<string[]>([]);
@@ -263,8 +254,6 @@ export class StudioSession {
   adminMessage = $state('');
   bulbs = $state<Bulb[]>([]);
   photosensitivity = $state<string | null>(null);
-  solo = $state<Record<string, boolean>>({});
-  mute = $state<Record<string, boolean>>({});
   overlayVisible = $state(true);
   order = $state('');
   menuChannel = $state<string | null>(null);
@@ -859,7 +848,6 @@ export class StudioSession {
     this.saveConflict = false;
     this.fit = source !== 'crash';
     this.track = this.normalizedTrack(chosen);
-    this.restoreAuditionRange();
     this.sidecarState = loadedSidecar ?? {
       version: 1,
       itemId,
@@ -1138,7 +1126,6 @@ export class StudioSession {
       return;
     }
     this.seek(time);
-    this.revealNavigationPosition(time);
   }
 
   async detectSceneCuts(sceneCutThreshold?: number): Promise<void> {
@@ -1265,7 +1252,6 @@ export class StudioSession {
       return;
     }
     this.seek(time);
-    this.revealNavigationPosition(time);
   }
 
   /** Hosted sidecar edits are safe only after a matching project document has loaded (or 404). */
@@ -1356,63 +1342,6 @@ export class StudioSession {
     void this.persist(this.dirty);
   }
 
-  private rangeStorageKey(): string {
-    return `openlightfx.editor.range:${this.item?.itemId ?? 'local'}:${this.trackId}`;
-  }
-
-  private restoreAuditionRange(): void {
-    this.auditionLoop.cancel();
-    this.auditionRange = emptyAuditionRange();
-    try {
-      this.auditionRange = restoreAuditionRange(
-        localStorage.getItem(this.rangeStorageKey()),
-        this.durationMs()
-      );
-    } catch {
-      /* Local workspace state is optional. */
-    }
-  }
-
-  setRangeBoundary(boundary: 'startMs' | 'endMs', timeMs = Math.round(this.playheadMs)): void {
-    if (!Number.isSafeInteger(timeMs) || timeMs < 0 || timeMs > this.durationMs()) {
-      this.status = 'Range boundary must be inside the movie';
-      return;
-    }
-    this.auditionRange = { ...this.auditionRange, [boundary]: timeMs };
-    if (rangeReason(this.auditionRange, this.durationMs())) this.auditionRange.loop = false;
-    this.auditionLoop.cancel();
-    this.persistAuditionRange();
-  }
-
-  get loopReason(): string {
-    if (this.screenTransport) return 'Loop is available with local preview only.';
-    return rangeReason(this.auditionRange, this.durationMs());
-  }
-
-  toggleLoop(): void {
-    if (this.loopReason) {
-      this.status = this.loopReason;
-      return;
-    }
-    this.auditionRange = { ...this.auditionRange, loop: !this.auditionRange.loop };
-    this.auditionLoop.cancel();
-    this.persistAuditionRange();
-  }
-
-  clearRange(): void {
-    this.auditionRange = emptyAuditionRange();
-    this.auditionLoop.cancel();
-    this.persistAuditionRange();
-  }
-
-  private persistAuditionRange(): void {
-    try {
-      localStorage.setItem(this.rangeStorageKey(), JSON.stringify(this.auditionRange));
-    } catch {
-      /* Never turn a preference failure into an authored save failure. */
-    }
-  }
-
   togglePlay(): void {
     if (this.screenTransport) {
       this.screenTransport.togglePlay();
@@ -1435,20 +1364,21 @@ export class StudioSession {
       });
       this.playing = true;
     } else {
-      this.auditionLoop.cancel();
       video.pause();
       this.playing = false;
+      this.revealPlayhead();
     }
   }
 
   pause(): void {
     if (this.screenTransport) {
       this.screenTransport.pause();
+      this.revealPlayhead();
       return;
     }
-    this.auditionLoop.cancel();
     this.video?.pause();
     this.playing = false;
+    this.revealPlayhead();
   }
 
   step(direction: 1 | -1): void {
@@ -1474,21 +1404,19 @@ export class StudioSession {
       ? this.track.keyframes.filter((frame) => frame.channelId === this.activeChannelId)
       : this.track.keyframes;
     const time = adjacentKeyframeTime(active, this.playheadMs, direction);
-    if (time != null) {
-      this.seek(time);
-      this.revealNavigationPosition(time);
-    }
+    if (time != null) this.seek(time);
   }
 
-  revealNavigationPosition(timeMs: number): void {
+  /**
+   * Scroll so the playhead is in the middle of the timeline and resume following it.
+   * Playback paging uses a separate edge follow and does not call this.
+   */
+  revealPlayhead(timeMs = this.playheadMs): void {
+    this.manualFollowSuspended = false;
     const position = timeMs * this.pxPerMs;
     const viewport = Math.max(1, this.laneWidth);
-    if (position < this.scrollX || position > this.scrollX + viewport) {
-      this.scrollX = Math.max(
-        0,
-        Math.min(this.durationMs() * this.pxPerMs - viewport, position - viewport / 2)
-      );
-    }
+    const maxScroll = Math.max(0, this.durationMs() * this.pxPerMs - viewport);
+    this.scrollX = Math.max(0, Math.min(maxScroll, position - viewport / 2));
   }
 
   skip(direction: 1 | -1): void {
@@ -1516,7 +1444,6 @@ export class StudioSession {
       return;
     }
     this.seek(time);
-    this.revealNavigationPosition(time);
   }
 
   private chapterStops(): number[] {
@@ -1546,42 +1473,50 @@ export class StudioSession {
   }
 
   seekBoundary(end: boolean): void {
-    const time = end ? this.durationMs() : 0;
-    this.seek(time);
-    this.revealNavigationPosition(time);
+    this.seek(end ? this.durationMs() : 0);
   }
 
-  seek(ms: number, fromLoop = false): void {
+  seek(ms: number): void {
+    const time = Math.min(Math.max(0, ms), this.durationMs() || ms);
+    this.revealPlayhead(time);
     if (this.screenTransport) {
-      this.screenTransport.seek(Math.min(Math.max(0, ms), this.durationMs() || ms), true);
+      this.screenTransport.seek(time, true);
       return;
     }
-    this.seekLocal(ms, fromLoop);
+    this.seekLocal(time);
   }
 
   applyScreenPlayback(positionMs: number, paused: boolean): void {
     if (!this.screenTransport) return;
     this.video?.pause();
     const position = Math.min(Math.max(0, positionMs), this.durationMs() || positionMs);
+    const previous = this.playheadMs;
+    const wasPlaying = this.playing;
     // Keep the proxy silent and paused; never let its native clock drive the room.
     if (this.video && Math.abs(this.video.currentTime * 1000 - position) > (paused ? 30 : 250))
       this.seekLocal(position);
     this.playheadMs = position;
     this.playing = !paused;
-    if (
-      this.playing &&
-      this.followPlayhead &&
-      !this.manualFollowSuspended &&
-      position * this.pxPerMs - this.scrollX >= this.laneWidth * 0.75
-    )
-      this.revealNavigationPosition(position);
+    if (!this.playing) {
+      if (wasPlaying || Math.abs(position - previous) > 40) this.revealPlayhead(position);
+      return;
+    }
+    this.followPlayhead(position);
   }
 
-  private seekLocal(ms: number, fromLoop = false): void {
-    if (!fromLoop) {
-      this.loopSuspendedForNavigation = true;
-      this.auditionLoop.cancel();
-    }
+  /** Page the timeline forward so a playing playhead stays in view. */
+  private followPlayhead(positionMs: number): void {
+    if (this.manualFollowSuspended) return;
+    const position = positionMs * this.pxPerMs;
+    const viewport = Math.max(1, this.laneWidth);
+    if (position - this.scrollX < viewport * 0.75) return;
+    this.scrollX = Math.max(
+      0,
+      Math.min(this.durationMs() * this.pxPerMs - viewport, position - viewport * 0.25)
+    );
+  }
+
+  private seekLocal(ms: number): void {
     const time = Math.min(Math.max(0, ms), this.durationMs() || ms);
     this.cancelEyedrop();
     // Keep the native in-flight target even when newer requests supersede it;
@@ -1628,8 +1563,6 @@ export class StudioSession {
       this.screenTransport.seek(Math.min(Math.max(0, ms), this.durationMs() || ms), final);
       return;
     }
-    this.loopSuspendedForNavigation = true;
-    this.auditionLoop.cancel();
     const time = Math.min(Math.max(0, ms), this.durationMs() || ms);
     this.cancelEyedrop();
     this.playheadMs = time;
@@ -1690,17 +1623,9 @@ export class StudioSession {
 
   onVideoTimeUpdate(): void {
     if (this.screenTransport || !this.video) return;
+    const wasPlaying = this.playing;
     this.playing = !this.video.paused;
-    const nativeTime = this.video.currentTime * 1000;
-    if (this.loopSuspendedForNavigation && nativeTime < (this.auditionRange.endMs ?? 0))
-      this.loopSuspendedForNavigation = false;
-    const loopTarget = this.loopSuspendedForNavigation
-      ? null
-      : this.auditionLoop.sample(nativeTime, this.playing, this.auditionRange, this.durationMs());
-    if (loopTarget != null) {
-      this.seek(loopTarget, true);
-      return;
-    }
+    if (wasPlaying && !this.playing) this.revealPlayhead();
     if (this.pendingSeekMs != null && this.media?.proxy.state === 'ready')
       this.seekScheduler.retry();
     if (this.pendingSeekMs != null || this.video.seeking || this.video.readyState < 2) return;
@@ -1710,17 +1635,8 @@ export class StudioSession {
   syncFromVideo(): void {
     if (this.screenTransport || !this.video || this.video.paused) return;
     this.onVideoTimeUpdate();
-    if (this.pendingSeekMs != null || !this.followPlayhead || this.manualFollowSuspended) return;
-    const position = this.playheadMs * this.pxPerMs;
-    if (position - this.scrollX >= this.laneWidth * 0.75) {
-      this.scrollX = Math.max(
-        0,
-        Math.min(
-          this.durationMs() * this.pxPerMs - this.laneWidth,
-          position - this.laneWidth * 0.25
-        )
-      );
-    }
+    if (this.pendingSeekMs != null) return;
+    this.followPlayhead(this.playheadMs);
   }
 
   onVideoError(): void {
@@ -2120,7 +2036,7 @@ export class StudioSession {
       { ...this.track, keyframes: [...this.track.keyframes, ...frames] },
       `${label} ${frames.length} keyframes at ${formatClock(Math.round(this.playheadMs))}`
     );
-    this.revealNavigationPosition(primary.timestampMs);
+    this.revealPlayhead(primary.timestampMs);
   }
 
   deleteSelection(): void {
@@ -2541,21 +2457,6 @@ export class StudioSession {
 
   toggleOverlay(): void {
     this.overlayVisible = !this.overlayVisible;
-  }
-
-  toggleSolo(channelId: string): void {
-    this.solo = { ...this.solo, [channelId]: !this.solo[channelId] };
-  }
-
-  toggleMute(channelId: string): void {
-    this.mute = { ...this.mute, [channelId]: !this.mute[channelId] };
-    this.menuChannel = null;
-  }
-
-  regionHidden(channelId: string): boolean {
-    if (this.mute[channelId]) return true;
-    const anySolo = Object.values(this.solo).some(Boolean);
-    return anySolo && !this.solo[channelId];
   }
 
   overlayState(channelId: string): { rgb: string; lit: boolean } {
