@@ -187,3 +187,10 @@ Please ensure type checking and linting pass cleanly.
 ## License
 
 [MIT](LICENSE)
+
+### Third-party software
+
+Studio uses [Lucide](https://lucide.dev) icons through the `@lucide/svelte` package
+(ISC license; some icons are derived from Feather under the MIT license). The full
+license texts are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which is also
+copied into the built site as `THIRD_PARTY_NOTICES.md`.
