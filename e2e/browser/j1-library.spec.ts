@@ -281,3 +281,33 @@ requirement(
     await expect(page.locator('a.movie')).toHaveCount(2);
   }
 );
+
+requirement(
+  'LIB-001 @browser the library loads 25 newest movies and fetches the next page on scroll',
+  async ({ page }) => {
+    await mockLibrary(page);
+    const many = Array.from({ length: 60 }, (_, index) => ({
+      Id: `p${index + 1}`,
+      Name: `Paged Movie ${String(index + 1).padStart(2, '0')}`,
+      ProductionYear: 2020,
+    }));
+    const pages: string[] = [];
+    await page.route('**/OpenLightFX/Studio/Items**', (route) => {
+      const url = new URL(route.request().url());
+      const start = Number(url.searchParams.get('startIndex') ?? 0);
+      const limit = Number(url.searchParams.get('limit') ?? 200);
+      pages.push(`${start}+${limit}`);
+      return route.fulfill({ json: many.slice(start, start + limit) });
+    });
+    await page.reload();
+    await expect(page.locator('a.movie')).toHaveCount(25);
+    expect(pages).toEqual(['0+25']);
+    await page.locator('a.movie').last().scrollIntoViewIfNeeded();
+    await page.mouse.wheel(0, 20_000);
+    await expect(page.locator('a.movie')).toHaveCount(50);
+    await page.mouse.wheel(0, 20_000);
+    await expect(page.locator('a.movie')).toHaveCount(60);
+    await expect(page.getByRole('button', { name: 'Load more movies' })).toHaveCount(0);
+    expect(pages).toEqual(['0+25', '25+25', '50+25']);
+  }
+);

@@ -387,6 +387,38 @@ export async function fetchItem(itemId: string): Promise<LibraryItem | null> {
   return null;
 }
 
+/** Movies per library page; the server returns the most recently added first. */
+export const LIBRARY_PAGE_SIZE = 25;
+
+export interface LibraryPage {
+  items: LibraryItem[];
+  /** Index to request next, counting every row the server returned. */
+  nextIndex: number;
+  hasMore: boolean;
+}
+
+/** One page of the movie library, newest additions first. */
+export async function fetchItemsPage(
+  search = '',
+  startIndex = 0,
+  signal?: AbortSignal,
+  limit = LIBRARY_PAGE_SIZE
+): Promise<LibraryPage> {
+  const query = new URLSearchParams({
+    search,
+    startIndex: String(startIndex),
+    limit: String(limit),
+  });
+  const response = await send(`/OpenLightFX/Studio/Items?${query}`, { signal });
+  if (!response.ok) throw new Error(`Items ${response.status}`);
+  const body = await response.json();
+  const rows = Array.isArray(body) ? body : (body?.Items ?? []);
+  const items: LibraryItem[] = rows
+    .map((row: Record<string, unknown>) => libraryItemFromApi(row))
+    .filter((item: LibraryItem) => item.itemId);
+  return { items, nextIndex: startIndex + rows.length, hasMore: rows.length >= limit };
+}
+
 export async function fetchItems(search = '', signal?: AbortSignal): Promise<LibraryItem[]> {
   const pageSize = 200;
   const items: LibraryItem[] = [];

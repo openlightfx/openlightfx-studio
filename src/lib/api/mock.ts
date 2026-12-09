@@ -365,7 +365,11 @@ export function handleMock(
   if (path === '/OpenLightFX/Studio/Items' && method === 'GET') {
     const search = (url.searchParams.get('search') ?? '').trim().toLowerCase();
     const items = CATALOG.filter((item) => !search || item.name.toLowerCase().includes(search))
-      .slice(0, 200)
+      .slice(
+        Math.max(0, Number(url.searchParams.get('startIndex') ?? 0) || 0),
+        Math.max(0, Number(url.searchParams.get('startIndex') ?? 0) || 0) +
+          Math.min(200, Number(url.searchParams.get('limit') ?? 200) || 200)
+      )
       .map(({ itemId, name, year, runtimeMs }) => ({
         itemId,
         name,

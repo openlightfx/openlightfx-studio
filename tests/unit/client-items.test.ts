@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   fetchItem,
   fetchItems,
+  fetchItemsPage,
+  LIBRARY_PAGE_SIZE,
   SourceWorkspaceForbiddenError,
   startSourceWorkspace,
 } from '$lib/api/client';
@@ -116,4 +118,42 @@ it('LIB-001 @unit repeated API pages are deduplicated rather than causing an inf
   );
   expect(await fetchItems('')).toHaveLength(200);
   expect(pages).toEqual(['0', '200']);
+});
+
+it('LIB-001 @unit library pages request 25 movies at a time and report when more remain', async () => {
+  vi.stubGlobal('location', { search: '' });
+  const requests: { startIndex: string | null; limit: string | null }[] = [];
+  const total = 30;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://studio.test');
+      const startIndex = Number(url.searchParams.get('startIndex'));
+      const limit = Number(url.searchParams.get('limit'));
+      requests.push({
+        startIndex: url.searchParams.get('startIndex'),
+        limit: url.searchParams.get('limit'),
+      });
+      const rows = Array.from(
+        { length: Math.max(0, Math.min(limit, total - startIndex)) },
+        (_, i) => ({
+          itemId: String(startIndex + i + 1),
+          name: `Movie ${startIndex + i + 1}`,
+        })
+      );
+      return Response.json(rows);
+    })
+  );
+
+  const first = await fetchItemsPage('');
+  expect(LIBRARY_PAGE_SIZE).toBe(25);
+  expect(first.items).toHaveLength(25);
+  expect(first).toMatchObject({ nextIndex: 25, hasMore: true });
+  const second = await fetchItemsPage('', first.nextIndex);
+  expect(second.items.map((item) => item.itemId)).toEqual(['26', '27', '28', '29', '30']);
+  expect(second).toMatchObject({ nextIndex: 30, hasMore: false });
+  expect(requests).toEqual([
+    { startIndex: '0', limit: '25' },
+    { startIndex: '25', limit: '25' },
+  ]);
 });

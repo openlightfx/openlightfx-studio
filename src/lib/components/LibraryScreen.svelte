@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import StudioHeader from '$lib/components/layout/StudioHeader.svelte';
-  import { fetchItems } from '$lib/api/client';
+  import { fetchItemsPage } from '$lib/api/client';
   import { loadBulbs, loadRooms } from '$lib/api/rooms';
   import type { LibraryItem } from '$lib/api/types';
 
@@ -17,6 +17,26 @@
   let timer: ReturnType<typeof setTimeout>;
   let requestGeneration = 0;
   let searchController: AbortController | undefined;
+  let nextIndex = 0;
+  let hasMore = $state(false);
+  let loadingMore = $state(false);
+  let moreError = $state('');
+  let moreController: AbortController | undefined;
+  let sentinel = $state<HTMLElement | undefined>();
+
+  // Fetch the next page whenever the end of the grid scrolls near the viewport.
+  $effect(() => {
+    const target = sentinel;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void loadMore();
+      },
+      { rootMargin: '600px 0px' }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  });
 
   const sortedItems = $derived.by(() => {
     const rows = [...items];
@@ -47,25 +67,56 @@
       clearTimeout(timer);
       requestGeneration++;
       searchController?.abort();
+      moreController?.abort();
     };
   });
 
   async function searchItems(query: string) {
     const generation = ++requestGeneration;
     searchController?.abort();
+    moreController?.abort();
     searchController = new AbortController();
     loading = true;
+    loadingMore = false;
     error = '';
+    moreError = '';
     try {
-      const results = await fetchItems(query, searchController.signal);
+      const page = await fetchItemsPage(query, 0, searchController.signal);
       if (generation !== requestGeneration) return;
-      items = results;
+      items = page.items;
+      nextIndex = page.nextIndex;
+      hasMore = page.hasMore;
     } catch (e) {
       if (generation === requestGeneration)
         error = (e as Error).message || 'Studio could not load movies.';
     } finally {
       if (generation === requestGeneration) loading = false;
     }
+  }
+  async function loadMore() {
+    if (!hasMore || loading || loadingMore || moreError) return;
+    const generation = requestGeneration;
+    moreController = new AbortController();
+    loadingMore = true;
+    try {
+      const page = await fetchItemsPage(search.trim(), nextIndex, moreController.signal);
+      if (generation !== requestGeneration) return;
+      const seen = new Set(items.map((item) => item.itemId));
+      const fresh = page.items.filter((item) => !seen.has(item.itemId));
+      items = [...items, ...fresh];
+      nextIndex = page.nextIndex;
+      // A page of only repeats means the server has nothing new to give.
+      hasMore = page.hasMore && fresh.length > 0;
+    } catch (e) {
+      if (generation === requestGeneration && (e as Error).name !== 'AbortError')
+        moreError = (e as Error).message || 'Studio could not load more movies.';
+    } finally {
+      if (generation === requestGeneration) loadingMore = false;
+    }
+  }
+  function retryMore() {
+    moreError = '';
+    void loadMore();
   }
   function updateSearch(value: string) {
     search = value;
@@ -103,7 +154,7 @@
     <section class="page-intro">
       <p class="eyebrow">From your Emby server</p>
       <h1>Movie library</h1>
-      <p>Pick a movie. Make every scene feel a little closer.</p>
+      <p>Pick a movie, any movie lolol</p>
     </section>
     <div class="toolbar">
       <label
@@ -166,6 +217,17 @@
           </a>
         {/each}
       </div>
+      {#if moreError}<p role="alert" class="error more">
+          Couldn't load more movies. {moreError}
+          <button onclick={retryMore}>Retry</button>
+        </p>
+      {:else if hasMore}
+        <div class="more" bind:this={sentinel}>
+          {#if loadingMore}<p role="status">Loading more movies…</p>{:else}<button
+              onclick={() => void loadMore()}>Load more movies</button
+            >{/if}
+        </div>
+      {/if}
     {/if}
   </main>
 </div>
@@ -333,5 +395,11 @@
     .grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+  }
+  .more {
+    display: flex;
+    justify-content: center;
+    margin-top: var(--space-8);
+    color: var(--text-muted);
   }
 </style>
