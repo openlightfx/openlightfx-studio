@@ -411,6 +411,14 @@ export async function menu(page: Page, group: string, item: string) {
   await page.getByRole('button', { name: group, exact: true }).click();
   await page.getByRole('menuitem', { name: new RegExp(item) }).click();
 }
+/** Track layout, cue spacing, and scene markers live in the track details dialog. */
+export async function openTrackSettings(
+  page: Page,
+  tab: 'Settings' | 'Scene markers' = 'Settings'
+) {
+  await menu(page, 'Edit', 'Track settings');
+  await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).click();
+}
 export async function lanePoint(
   page: Page,
   channel: string,

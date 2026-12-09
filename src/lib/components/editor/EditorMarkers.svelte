@@ -17,16 +17,17 @@
   }
 </script>
 
-<details class="markers">
-  <summary>Scene markers ({markers.length})</summary>
+<div class="markers">
   <div class="marker-tools">
-    <button onclick={() => session.addMarker()}>Add marker at playhead</button>
+    <button type="button" onclick={() => session.addMarker()}>Add marker at playhead</button>
     <button
+      type="button"
       disabled={!markers.some((marker: SceneMarker) => marker.timeMs < session.playheadMs)}
       title="Navigate to the previous scene marker"
       onclick={() => session.navigateMarker(-1)}>Previous marker</button
     >
     <button
+      type="button"
       disabled={!markers.some((marker: SceneMarker) => marker.timeMs > session.playheadMs)}
       title="Navigate to the next scene marker"
       onclick={() => session.navigateMarker(1)}>Next marker</button
@@ -38,11 +39,11 @@
     {#each markers as marker (marker.id)}
       <li class:selected={session.selectedMarkerId === marker.id}>
         <button
+          type="button"
           aria-label={`Go to marker ${marker.label} at ${formatElapsedTime(marker.timeMs)}`}
           onclick={() => {
             session.selectedMarkerId = marker.id;
             session.seek(marker.timeMs);
-            session.revealNavigationPosition(marker.timeMs);
           }}>Go</button
         >
         <label
@@ -63,24 +64,20 @@
         >
         <span>{marker.kind}</span>
         <button
+          type="button"
           aria-label={`Delete marker ${marker.label}`}
           onclick={() => session.deleteMarker(marker.id)}>Delete</button
         >
       </li>
     {/each}
   </ol>
-</details>
+</div>
 
 <style>
   .markers {
-    flex: 0 0 auto;
-    max-height: 180px;
-    overflow: auto;
-    border-bottom: 1px solid var(--border);
-  }
-  summary {
-    cursor: pointer;
-    padding: 6px 0;
+    display: grid;
+    gap: 8px;
+    min-width: 0;
   }
   .marker-tools,
   li,
@@ -91,7 +88,7 @@
     gap: 8px;
   }
   ol {
-    margin: 8px 0;
+    margin: 0;
     padding: 0;
     list-style: none;
   }
@@ -107,6 +104,7 @@
   }
   p,
   span {
+    margin: 0;
     color: var(--text-secondary);
     font-size: 12px;
   }

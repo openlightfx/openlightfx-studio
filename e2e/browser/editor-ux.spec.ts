@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openFixtureEditor } from '../harness/browser';
+import { openFixtureEditor, openTrackSettings } from '../harness/browser';
 
 const livingRoom = {
   id: 'living',
@@ -28,6 +28,7 @@ test('editor preview, navigation, time, and the inspector say what they edit', a
   await expect(page.locator('.transport time')).toHaveText(
     /^\d{2}:\d{2}:\d{2}\.\d{3} \/ \d{2}:\d{2}:\d{2}\.\d{3}$/
   );
+  await openTrackSettings(page);
   await expect(page.getByLabel('Minimum cue spacing')).toHaveValue('200');
   await expect(page.getByLabel('Minimum cue spacing').locator('option:checked')).toHaveText(
     '200 ms'
@@ -35,19 +36,21 @@ test('editor preview, navigation, time, and the inspector say what they edit', a
   await expect(page.getByLabel('Track layout').locator('option[value="LAYOUT_5_0"]')).toHaveText(
     '5.0 surround'
   );
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   const transport = page.locator('.transport');
   await expect(transport.getByLabel('Go to time')).toBeVisible();
   await expect(transport.getByRole('button', { name: 'Previous keyframe' })).toBeVisible();
   await expect(transport.getByRole('button', { name: 'Skip back 5 seconds' })).toBeVisible();
   await expect(transport.getByRole('button', { name: 'Next scene' })).toBeVisible();
   await expect(page.locator('.timeline-tools').getByLabel('Go to time')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Effects', exact: true }).click();
   await expect(page.locator('.effect-hint')).toContainText('Drag it onto a lane');
+  await page.getByRole('button', { name: 'Effects', exact: true }).click();
+  await expect(page.locator('.effect-hint')).toBeHidden();
   const surround = page.locator('.lane-name', { hasText: 'Surround Left' });
   await expect(surround).toBeVisible();
   expect(await surround.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-  await expect(
-    page.getByRole('button', { name: 'Solo Surround Left', exact: true })
-  ).toHaveAttribute('title', /Solo/);
+  await expect(page.getByRole('button', { name: /^Solo / })).toHaveCount(0);
   await page.locator('.lane-canvas').first().focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('.lane-identity')).toHaveText('Left');

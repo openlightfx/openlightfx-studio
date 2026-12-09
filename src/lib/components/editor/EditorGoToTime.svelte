@@ -16,7 +16,6 @@
     }
     timeError = '';
     session.seek(parsed);
-    session.revealNavigationPosition(parsed);
     timeDraft = formatElapsedTime(parsed);
   }
 

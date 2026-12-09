@@ -16,7 +16,6 @@ export interface EditorCommandContext {
     addAtPlayhead(): void;
     addMarker(): void;
     openEffectPicker(channelId?: string | null): void;
-    setRangeBoundary(boundary: 'startMs' | 'endMs'): void;
     nudgeSelection(direction: -1 | 1, frames?: number, grouped?: boolean): void;
     deleteSelection(): void;
     copySelection(): void;
@@ -106,20 +105,6 @@ export const EDITOR_COMMANDS: readonly EditorCommand[] = [
     enabledReason: ({ session }) =>
       session.activeChannelId ? undefined : 'Select a lane before adding a keyframe',
     execute: ({ session }) => session.addAtPlayhead(),
-  },
-  {
-    id: 'range-start',
-    label: 'Set range start',
-    chords: ['Shift+I'],
-    scope: 'timeline',
-    execute: ({ session }) => session.setRangeBoundary('startMs'),
-  },
-  {
-    id: 'range-end',
-    label: 'Set range end',
-    chords: ['Shift+O'],
-    scope: 'timeline',
-    execute: ({ session }) => session.setRangeBoundary('endMs'),
   },
   {
     id: 'add-marker',
@@ -374,7 +359,8 @@ export function dispatchEditorCommand(
     ? `${event.shiftKey ? 'Ctrl/⌘ Shift' : 'Ctrl/⌘'} ${key.toUpperCase()}`
     : event.shiftKey && (key === ',' || key === '.' || key === '<' || key === '>')
       ? `Shift+${key === '<' ? ',' : key === '>' ? '.' : key}`
-      : event.shiftKey && ['d', 'i', 'o'].includes(key.toLowerCase())
+      : // Keep Shift+I and Shift+O as their own chords so they do not become the eyedropper.
+        event.shiftKey && ['d', 'i', 'o'].includes(key.toLowerCase())
         ? `Shift+${key.toUpperCase()}`
         : event.shiftKey && (key === 'ArrowLeft' || key === 'ArrowRight')
           ? `Shift+${key === 'ArrowLeft' ? '←' : '→'}`

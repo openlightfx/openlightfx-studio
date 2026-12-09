@@ -17,14 +17,18 @@ requirement(
     const last = (await lanes.last().boundingBox())!;
     expect(first.y).toBeGreaterThanOrEqual(bounds.y);
     expect(last.y + last.height).toBeLessThanOrEqual(bounds.y + bounds.height + 1);
-    const extras = page.getByRole('group', { name: 'Additional timeline tools' });
-    const toggle = extras.getByText('Effects', { exact: true });
+    const toggle = page.getByRole('button', { name: 'Effects', exact: true });
     await toggle.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Add Lightning effect' })).toBeVisible();
-    await expect(extras).toHaveScreenshot('workspace-timeline-extras-open.png', {
+    await expect(page.locator('.timeline')).toHaveScreenshot('workspace-timeline-extras-open.png', {
       animations: 'disabled',
     });
+    const openBounds = (await area.boundingBox())!;
+    const openFirst = (await lanes.first().boundingBox())!;
+    const openLast = (await lanes.last().boundingBox())!;
+    expect(openFirst.y).toBeGreaterThanOrEqual(openBounds.y);
+    expect(openLast.y + openLast.height).toBeLessThanOrEqual(openBounds.y + openBounds.height + 1);
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Add Lightning effect' })).toBeHidden();
   }

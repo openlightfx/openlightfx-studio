@@ -59,10 +59,10 @@ requirement(
     await expect(page.getByRole('button', { name: 'Hide inspector' })).toBeVisible();
     await page.getByRole('button', { name: 'Hide inspector' }).click();
     await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toBeVisible();
-    await page.getByText('Audition range', { exact: true }).click();
-    await expect(page.getByLabel('Range start', { exact: true })).toBeVisible();
-    await page.getByText('Audition range', { exact: true }).click();
-    await expect(page.getByLabel('Range start', { exact: true })).toBeHidden();
+    await page.getByRole('button', { name: 'Effects', exact: true }).click();
+    await expect(page.locator('.effect-hint')).toBeVisible();
+    await page.getByRole('button', { name: 'Effects', exact: true }).click();
+    await expect(page.locator('.effect-hint')).toBeHidden();
   }
 );
 
@@ -145,15 +145,7 @@ requirement(
     );
     await expect.poll(() => backend.previewFrames.length).toBeGreaterThan(0);
     const frameCount = backend.previewFrames.length;
-    await page.getByRole('button', { name: 'Solo Left', exact: true }).click();
-    await expect
-      .poll(
-        () =>
-          backend.previewFrames.at(-1)?.states.find((state: any) => state.channelId === 'right')
-            ?.brightness
-      )
-      .toBe(0);
-    const mutedFrame = backend.previewFrames.at(-1);
+    const litFrame = backend.previewFrames.at(-1);
     await page.getByRole('button', { name: 'Overlay on' }).click();
     await expect(page.getByRole('button', { name: 'Overlay off' })).toHaveAttribute(
       'aria-pressed',
@@ -164,7 +156,7 @@ requirement(
       'true'
     );
     expect(backend.previewStarts).toHaveLength(1);
-    expect(backend.previewFrames.at(-1)).toEqual(mutedFrame);
+    expect(backend.previewFrames.at(-1)).toEqual(litFrame);
     expect(backend.previewFrames.length).toBeGreaterThanOrEqual(frameCount);
     expect(await new ActiveEditorPage(page).exportTrack()).toEqual(originalExport);
     await page.getByRole('switch', { name: 'Lights on', exact: true }).click();

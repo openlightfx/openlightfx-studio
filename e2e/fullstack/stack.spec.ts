@@ -1258,9 +1258,12 @@ requirement(
     await page.goto(
       `${emby()}/emby/OpenLightFX/studio/?api_key=${token()}&itemId=${id}#/edit/${id}/${trackId}`
     );
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Track settings…' }).click();
     const layout = page.getByRole('combobox', { name: 'Track layout' });
     await expect(page.locator('.lane-row')).toHaveCount(2);
     await layout.selectOption('LAYOUT_3_0');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.locator('.lane-row')).toHaveCount(3);
     const centerLane = page.locator('.lane').nth(1);
     const box = await centerLane.boundingBox();
@@ -1268,11 +1271,15 @@ requirement(
     for (const fraction of [0.2, 0.4, 0.6, 0.8])
       await page.mouse.click(box!.x + box!.width * fraction, box!.y + box!.height / 2);
     await expect(page.getByRole('button', { name: /Center keyframe at/ })).toHaveCount(4);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Track settings…' }).click();
+    const layoutAgain = page.getByRole('combobox', { name: 'Track layout' });
     page.once('dialog', (dialog) => dialog.dismiss());
-    await layout.selectOption('LAYOUT_2_0');
-    await expect(layout).toHaveValue('LAYOUT_3_0');
+    await layoutAgain.selectOption('LAYOUT_2_0');
+    await expect(layoutAgain).toHaveValue('LAYOUT_3_0');
     page.once('dialog', (dialog) => dialog.accept());
-    await layout.selectOption('LAYOUT_2_0');
+    await layoutAgain.selectOption('LAYOUT_2_0');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.locator('.lane-row')).toHaveCount(2);
   }
 );

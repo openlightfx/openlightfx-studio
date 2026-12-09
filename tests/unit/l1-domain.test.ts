@@ -514,8 +514,6 @@ requirement('KEYB-001 @unit the registry is the safe L1 map', () => {
     'redo',
     'play-pause',
     'add-keyframe',
-    'range-start',
-    'range-end',
     'add-marker',
     'effect-picker',
     'nudge-earlier',

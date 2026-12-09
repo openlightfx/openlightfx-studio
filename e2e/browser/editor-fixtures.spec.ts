@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { encodeTrack, type ProjectSidecar, type Track } from '../../src/lib/domain';
 import { ActiveEditorPage } from '../pages/active-editor-page';
-import { openFixtureEditor, seekFraction } from '../harness/browser';
+import { openFixtureEditor, openTrackSettings, seekFraction } from '../harness/browser';
 import { requirement } from '../harness/requirement';
 import {
   DOCUMENT_ONLY_MEDIA,
@@ -77,9 +77,11 @@ requirement(
   'ED2-001 @browser the active editor opens a 2.0 document on its two position lanes',
   async ({ page }) => {
     const backend = await openFixtureEditor(page, { empty: true, layout: 'LAYOUT_2_0' });
+    await openTrackSettings(page);
     await expect(page.getByRole('combobox', { name: 'Track layout', exact: true })).toHaveValue(
       'LAYOUT_2_0'
     );
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.locator('.lane-canvas')).toHaveCount(2);
     expect(backend.track.channels.map((channel) => channel.id)).toEqual(['left', 'right']);
   }
@@ -89,9 +91,11 @@ requirement(
   'ED2-001 @browser the active editor opens a 5.0 document on its five position lanes',
   async ({ page }) => {
     const backend = await openFixtureEditor(page, { empty: true, layout: 'LAYOUT_5_0' });
+    await openTrackSettings(page);
     await expect(page.getByRole('combobox', { name: 'Track layout', exact: true })).toHaveValue(
       'LAYOUT_5_0'
     );
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.locator('.lane-canvas')).toHaveCount(5);
     expect(backend.track.channels.map((channel) => channel.id)).toEqual([
       'left',

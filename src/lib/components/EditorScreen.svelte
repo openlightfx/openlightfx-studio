@@ -5,6 +5,7 @@
   import PluginFramePicker from './PluginFramePicker.svelte';
   import EditorGoToTime from './editor/EditorGoToTime.svelte';
   import EditorInspector from './editor/EditorInspector.svelte';
+  import EditorMarkers from './editor/EditorMarkers.svelte';
   import EditorTimeline from './editor/EditorTimeline.svelte';
   import EffectPicker from './editor/EffectPicker.svelte';
   import {
@@ -191,6 +192,7 @@
     }
   }
   let settingsOpen = $state(false);
+  let settingsTab = $state<'settings' | 'markers'>('settings');
   let aboutOpen = $state(false);
   let generationOpen = $state(false);
   let generationBusy = $state(false);
@@ -833,7 +835,6 @@
   function pushPreviewFrame() {
     const track = (session.draftTrack ?? session.track) as Track | null;
     if (!previewAlive || !previewDesiredOn || !track) return;
-    const hasSolo = Object.values(session.solo).some(Boolean);
     const states: PreviewChannelState[] = track.channels.map((channel) => {
       const keyframes = track.keyframes.filter(
         (keyframe: Keyframe) => keyframe.channelId === channel.id
@@ -842,15 +843,14 @@
         (effect: EffectKeyframe) => effect.channelId === channel.id
       );
       const sample = samplePreviewChannel(keyframes, effects, session.playheadMs);
-      const audible = !session.mute[channel.id] && (!hasSolo || session.solo[channel.id]);
       return {
         channelId: channel.id,
-        r: audible ? sample.r : 0,
-        g: audible ? sample.g : 0,
-        b: audible ? sample.b : 0,
-        colorTemperature: audible ? sample.kelvin : 0,
-        brightness: audible ? sample.brightness : 0,
-        transitionMs: audible ? sample.transitionMs : 0,
+        r: sample.r,
+        g: sample.g,
+        b: sample.b,
+        colorTemperature: sample.kelvin,
+        brightness: sample.brightness,
+        transitionMs: sample.transitionMs,
       };
     });
     const signature = JSON.stringify(states);
@@ -1203,7 +1203,10 @@
                   role="menuitem"
                   onclick={() => {
                     menu = '';
-                    if (session.track) settingsOpen = true;
+                    if (session.track) {
+                      settingsTab = 'settings';
+                      settingsOpen = true;
+                    }
                   }}>Track settings…</button
                 >
                 <button
@@ -1462,7 +1465,7 @@
             data-region={channel.spatialHint}
             data-overlay-rgb={light.rgb}
             data-light={light.lit ? 'on' : 'off'}
-            hidden={!session.overlayVisible || session.regionHidden(channel.id)}
+            hidden={!session.overlayVisible}
             style={`--light:rgb(${light.rgb})`}
             aria-hidden="true"
           ></div>
@@ -1472,7 +1475,7 @@
         <div class="light-legend" aria-label="Channel colors at the playhead">
           {#each session.channels as channel (channel.id)}
             {@const light = session.overlayState(channel.id)}
-            <span class:off={!light.lit} hidden={session.regionHidden(channel.id)}>
+            <span class:off={!light.lit}>
               <i style={light.lit ? `background:rgb(${light.rgb})` : ''}></i>
               {positionLabel(channel.spatialHint)}
               {#if !light.lit}<em>off</em>{/if}
@@ -1651,7 +1654,6 @@
       {session}
       {laneDescription}
       {format}
-      onLayout={changeLayout}
       onEffectSelected={(id) => (selectedEffectId = id)}
       onCloseMenus={() => (menu = '')}
       onGestureChange={setEditorGesture}
@@ -1659,26 +1661,6 @@
   </main>
   {#if session.menuChannel}
     <div class="channel-context-menu" role="menu" aria-label="Channel actions">
-      <button
-        role="menuitemcheckbox"
-        aria-checked={Boolean(session.solo[session.menuChannel])}
-        onclick={() => {
-          session.toggleSolo(session.menuChannel!);
-          session.menuChannel = null;
-        }}
-        >Solo {session.channels.find((channel: Channel) => channel.id === session.menuChannel)
-          ?.displayName}</button
-      >
-      <button
-        role="menuitemcheckbox"
-        aria-checked={Boolean(session.mute[session.menuChannel])}
-        onclick={() => {
-          session.toggleMute(session.menuChannel!);
-          session.menuChannel = null;
-        }}
-        >Mute {session.channels.find((channel: Channel) => channel.id === session.menuChannel)
-          ?.displayName}</button
-      >
       <button
         role="menuitem"
         onclick={() => {
@@ -1787,9 +1769,9 @@
         <p>
           5. Turn Screen on to play the movie on the selected room's Emby screen. Play, pause, and
           ruler seeks control that screen; the TV remote also updates the editor. Turn Lights on to
-          audition your unsaved draft alongside it. Disconnecting pauses the movie and stops light
-          preview. Frame stepping and looping use local preview only. Screen audition does not save
-          or activate a track.
+          preview your unsaved draft alongside it. Disconnecting pauses the movie and stops light
+          preview. Frame stepping uses local preview only. Screen preview does not save or activate
+          a track.
         </p>
         <button onclick={() => (aboutOpen = false)}>Close</button>
       </div>
@@ -1818,121 +1800,189 @@
         aria-modal="true"
         aria-labelledby="settings-title"
       >
-        <h2 id="settings-title">Track settings</h2>
-        <label
-          >Title <input
-            aria-label="Track settings title"
-            value={session.track.metadata.title}
-            onchange={(event) => session.setTitle((event.currentTarget as HTMLInputElement).value)}
-          /></label
-        >
-        <label
-          >Author <input
-            aria-label="Author"
-            value={session.track.metadata.author}
-            onchange={(event) =>
-              session.setMetadata({ author: (event.currentTarget as HTMLInputElement).value })}
-          /></label
-        >
-        <label
-          >Description <textarea
-            aria-label="Description"
-            value={session.track.metadata.description}
-            onchange={(event) =>
-              session.setMetadata({
-                description: (event.currentTarget as HTMLTextAreaElement).value,
-              })}
-          ></textarea></label
-        >
-        <label
-          >At start <select
-            aria-label="Start behavior"
-            value={session.track.metadata.startBehavior ?? 'BOUNDARY_UNSPECIFIED'}
-            onchange={(event) =>
-              session.setMetadata({
-                startBehavior: (event.currentTarget as HTMLSelectElement)
-                  .value as Track['metadata']['startBehavior'],
-              })}
-            ><option value="BOUNDARY_UNSPECIFIED">Leave as is</option><option value="LEAVE"
-              >Leave</option
-            ><option value="OFF">Turn off</option><option value="ON">Turn on</option></select
-          ></label
-        >
-        <label
-          >At end <select
-            aria-label="End behavior"
-            value={session.track.metadata.endBehavior ?? 'BOUNDARY_UNSPECIFIED'}
-            onchange={(event) =>
-              session.setMetadata({
-                endBehavior: (event.currentTarget as HTMLSelectElement)
-                  .value as Track['metadata']['endBehavior'],
-              })}
-            ><option value="BOUNDARY_UNSPECIFIED">Leave as is</option><option value="LEAVE"
-              >Leave</option
-            ><option value="OFF">Turn off</option><option value="ON">Turn on</option></select
-          ></label
-        >
-        <label
-          >Preshow duration <input
-            aria-label="Preshow duration"
-            type="number"
-            min="0"
-            value={session.track.metadata.preshowDurationMs ?? 0}
-            onchange={(event) =>
-              session.setMetadata({
-                preshowDurationMs: Math.max(
-                  0,
-                  Number((event.currentTarget as HTMLInputElement).value)
-                ),
-              })}
-          /> ms</label
-        >
-        <label
-          >Preshow state <select
-            aria-label="Preshow state"
-            value={session.track.metadata.preshowState ?? 'PRESHOW_UNSPECIFIED'}
-            onchange={(event) =>
-              session.setMetadata({
-                preshowState: (event.currentTarget as HTMLSelectElement)
-                  .value as Track['metadata']['preshowState'],
-              })}
-            ><option value="PRESHOW_UNSPECIFIED">Not set</option><option value="PRESHOW_DIM"
-              >Dim</option
-            ><option value="PRESHOW_OFF">Off</option><option value="PRESHOW_WARM">Warm</option
-            ></select
-          ></label
-        >
-        <label
-          >Credits start <input
-            aria-label="Credits start"
-            type="number"
-            min="0"
-            value={session.track.metadata.creditsStartMs ?? 0}
-            onchange={(event) =>
-              session.setMetadata({
-                creditsStartMs: Math.max(
-                  0,
-                  Number((event.currentTarget as HTMLInputElement).value)
-                ),
-              })}
-          /> ms</label
-        >
-        <label
-          >Credits behavior <select
-            aria-label="Credits behavior"
-            value={session.track.metadata.creditsBehavior ?? 'CREDITS_UNSPECIFIED'}
-            onchange={(event) =>
-              session.setMetadata({
-                creditsBehavior: (event.currentTarget as HTMLSelectElement)
-                  .value as Track['metadata']['creditsBehavior'],
-              })}
-            ><option value="CREDITS_UNSPECIFIED">Continue</option><option value="CREDITS_CONTINUE"
-              >Continue</option
-            ><option value="CREDITS_DIM_UP">Dim up</option><option value="CREDITS_RAISE"
-              >Raise</option
-            ><option value="CREDITS_OFF">Turn off</option></select
-          ></label
-        >
+        <h2 id="settings-title">Track details</h2>
+        <div class="settings-tabs" role="tablist" aria-label="Track details">
+          <button
+            type="button"
+            role="tab"
+            id="track-settings-tab"
+            aria-controls="track-settings-panel"
+            aria-selected={settingsTab === 'settings'}
+            tabindex={settingsTab === 'settings' ? 0 : -1}
+            onclick={() => (settingsTab = 'settings')}>Settings</button
+          >
+          <button
+            type="button"
+            role="tab"
+            id="track-markers-tab"
+            aria-controls="track-markers-panel"
+            aria-selected={settingsTab === 'markers'}
+            tabindex={settingsTab === 'markers' ? 0 : -1}
+            onclick={() => (settingsTab = 'markers')}
+            >Scene markers ({session.sceneMarkers.length})</button
+          >
+        </div>
+        {#if settingsTab === 'settings'}
+          <div
+            class="settings-panel"
+            role="tabpanel"
+            id="track-settings-panel"
+            aria-labelledby="track-settings-tab"
+          >
+            <label
+              >Title <input
+                aria-label="Track settings title"
+                value={session.track.metadata.title}
+                onchange={(event) =>
+                  session.setTitle((event.currentTarget as HTMLInputElement).value)}
+              /></label
+            >
+            <label
+              >Author <input
+                aria-label="Author"
+                value={session.track.metadata.author}
+                onchange={(event) =>
+                  session.setMetadata({ author: (event.currentTarget as HTMLInputElement).value })}
+              /></label
+            >
+            <label
+              >Description <textarea
+                aria-label="Description"
+                value={session.track.metadata.description}
+                onchange={(event) =>
+                  session.setMetadata({
+                    description: (event.currentTarget as HTMLTextAreaElement).value,
+                  })}
+              ></textarea></label
+            >
+            <label
+              >At start <select
+                aria-label="Start behavior"
+                value={session.track.metadata.startBehavior ?? 'BOUNDARY_UNSPECIFIED'}
+                onchange={(event) =>
+                  session.setMetadata({
+                    startBehavior: (event.currentTarget as HTMLSelectElement)
+                      .value as Track['metadata']['startBehavior'],
+                  })}
+                ><option value="BOUNDARY_UNSPECIFIED">Leave as is</option><option value="LEAVE"
+                  >Leave</option
+                ><option value="OFF">Turn off</option><option value="ON">Turn on</option></select
+              ></label
+            >
+            <label
+              >At end <select
+                aria-label="End behavior"
+                value={session.track.metadata.endBehavior ?? 'BOUNDARY_UNSPECIFIED'}
+                onchange={(event) =>
+                  session.setMetadata({
+                    endBehavior: (event.currentTarget as HTMLSelectElement)
+                      .value as Track['metadata']['endBehavior'],
+                  })}
+                ><option value="BOUNDARY_UNSPECIFIED">Leave as is</option><option value="LEAVE"
+                  >Leave</option
+                ><option value="OFF">Turn off</option><option value="ON">Turn on</option></select
+              ></label
+            >
+            <label
+              >Preshow duration <input
+                aria-label="Preshow duration"
+                type="number"
+                min="0"
+                value={session.track.metadata.preshowDurationMs ?? 0}
+                onchange={(event) =>
+                  session.setMetadata({
+                    preshowDurationMs: Math.max(
+                      0,
+                      Number((event.currentTarget as HTMLInputElement).value)
+                    ),
+                  })}
+              /> ms</label
+            >
+            <label
+              >Preshow state <select
+                aria-label="Preshow state"
+                value={session.track.metadata.preshowState ?? 'PRESHOW_UNSPECIFIED'}
+                onchange={(event) =>
+                  session.setMetadata({
+                    preshowState: (event.currentTarget as HTMLSelectElement)
+                      .value as Track['metadata']['preshowState'],
+                  })}
+                ><option value="PRESHOW_UNSPECIFIED">Not set</option><option value="PRESHOW_DIM"
+                  >Dim</option
+                ><option value="PRESHOW_OFF">Off</option><option value="PRESHOW_WARM">Warm</option
+                ></select
+              ></label
+            >
+            <label
+              >Credits start <input
+                aria-label="Credits start"
+                type="number"
+                min="0"
+                value={session.track.metadata.creditsStartMs ?? 0}
+                onchange={(event) =>
+                  session.setMetadata({
+                    creditsStartMs: Math.max(
+                      0,
+                      Number((event.currentTarget as HTMLInputElement).value)
+                    ),
+                  })}
+              /> ms</label
+            >
+            <label
+              >Credits behavior <select
+                aria-label="Credits behavior"
+                value={session.track.metadata.creditsBehavior ?? 'CREDITS_UNSPECIFIED'}
+                onchange={(event) =>
+                  session.setMetadata({
+                    creditsBehavior: (event.currentTarget as HTMLSelectElement)
+                      .value as Track['metadata']['creditsBehavior'],
+                  })}
+                ><option value="CREDITS_UNSPECIFIED">Continue</option><option
+                  value="CREDITS_CONTINUE">Continue</option
+                ><option value="CREDITS_DIM_UP">Dim up</option><option value="CREDITS_RAISE"
+                  >Raise</option
+                ><option value="CREDITS_OFF">Turn off</option></select
+              ></label
+            >
+            <label
+              >Layout
+              <select
+                aria-label="Track layout"
+                title="Ambient is one channel. 2.0 is left and right. 3.0 adds center. 5.0 surround adds surround left and surround right."
+                value={session.track.metadata.channelLayout ?? 'LAYOUT_2_0'}
+                onchange={changeLayout}
+              >
+                <option value="LAYOUT_AMBIENT">Ambient</option>
+                <option value="LAYOUT_2_0">2.0 stereo</option>
+                <option value="LAYOUT_3_0">3.0 (L C R)</option>
+                <option value="LAYOUT_5_0">5.0 surround</option>
+              </select>
+            </label>
+            <label title="Minimum time between keyframes on the same lane"
+              >Min spacing
+              <select
+                aria-label="Minimum cue spacing"
+                value={String(session.minSpacingMs)}
+                onchange={(event) =>
+                  session.setSpacing((event.currentTarget as HTMLSelectElement).value)}
+              >
+                <option value="0">None</option>
+                <option value="100">100 ms</option>
+                <option value="200">200 ms</option>
+                <option value="1000">1 s</option>
+              </select>
+            </label>
+          </div>
+        {:else}
+          <div
+            class="markers-panel"
+            role="tabpanel"
+            id="track-markers-panel"
+            aria-labelledby="track-markers-tab"
+          >
+            <EditorMarkers {session} />
+          </div>
+        {/if}
         <button onclick={() => (settingsOpen = false)}>Done</button>
       </div>
     </div>
@@ -2467,10 +2517,44 @@
     background: var(--surface);
   }
   .settings-dialog h2,
-  .settings-dialog button {
+  .settings-dialog > button,
+  .settings-tabs,
+  .markers-panel,
+  .settings-panel {
     grid-column: 1 / -1;
   }
-  .settings-dialog label {
+  .settings-tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-tabs button {
+    min-height: 32px;
+    padding: 6px 10px;
+    color: var(--text-muted);
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+  }
+  .settings-tabs button[aria-selected='true'] {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+    font-weight: 650;
+  }
+  .settings-panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+    min-width: 0;
+  }
+  .markers-panel {
+    min-width: 0;
+    max-height: min(50vh, 420px);
+    overflow: auto;
+  }
+  .settings-dialog label,
+  .settings-panel label {
     display: grid;
     align-content: start;
     gap: 5px;
@@ -2491,7 +2575,8 @@
     margin: 0;
   }
   @media (max-width: 500px) {
-    .settings-dialog {
+    .settings-dialog,
+    .settings-panel {
       grid-template-columns: minmax(0, 1fr);
     }
   }
