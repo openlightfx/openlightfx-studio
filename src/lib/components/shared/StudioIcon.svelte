@@ -24,6 +24,7 @@
     'fit-movie': 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     'fit-selection': 'M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5M12 8v8',
     'fit-frame': 'M6 4h12v16H6zM6 8h12M6 16h12M9 8v8',
+    close: 'M6 6l12 12M18 6 6 18',
   };
 </script>
 

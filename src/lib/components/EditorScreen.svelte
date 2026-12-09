@@ -270,6 +270,54 @@
   const roomCount = $derived(rooms.length);
   const safetyFlags = $derived(session.safetyLabel());
   const selected = $derived(session.primaryKeyframe);
+
+  // Editor feedback (session.status) is shown as short-lived notifications, not inline text.
+  type EditorNotice = { id: number; message: string; error: boolean; at: number };
+  const SAVE_STATES = ['', 'Saved', 'Saving…', 'Unsaved changes'];
+  const NOTICE_MS = 4000;
+  const ERROR_NOTICE_MS = 8000;
+  // Rapid updates (drag readouts) refresh the newest notice instead of stacking.
+  const NOTICE_MERGE_MS = 1500;
+  let notices = $state<EditorNotice[]>([]);
+  let noticeSeq = 0;
+  const noticeTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  function dismissNotice(id: number) {
+    clearTimeout(noticeTimers.get(id));
+    noticeTimers.delete(id);
+    notices = notices.filter((notice) => notice.id !== id);
+  }
+  function scheduleNotice(notice: EditorNotice) {
+    clearTimeout(noticeTimers.get(notice.id));
+    noticeTimers.set(
+      notice.id,
+      setTimeout(() => dismissNotice(notice.id), notice.error ? ERROR_NOTICE_MS : NOTICE_MS)
+    );
+  }
+  function pushNotice(message: string) {
+    const now = Date.now();
+    const error = /fail|error|could not|can't|cannot|unreachable/i.test(message);
+    const last = notices.at(-1);
+    if (last && !last.error && !error && now - last.at < NOTICE_MERGE_MS) {
+      const updated = { ...last, message, at: now };
+      notices = [...notices.slice(0, -1), updated];
+      scheduleNotice(updated);
+      return;
+    }
+    const notice = { id: ++noticeSeq, message, error, at: now };
+    notices = [...notices, notice].slice(-3);
+    for (const id of noticeTimers.keys())
+      if (!notices.some((item) => item.id === id)) dismissNotice(id);
+    scheduleNotice(notice);
+  }
+  $effect(() => {
+    const message = session.status;
+    if (!SAVE_STATES.includes(message)) untrack(() => pushNotice(message));
+  });
+  $effect(() => () => {
+    for (const timer of noticeTimers.values()) clearTimeout(timer);
+    noticeTimers.clear();
+  });
   const selectedEffect = $derived(
     session.selection.length
       ? undefined
@@ -1294,14 +1342,6 @@
           ? 'Unsaved changes'
           : 'Saved'}</span
     >
-    {#if session.status && !['Saved', 'Saving…', 'Unsaved changes'].includes(session.status)}
-      <span
-        class="editor-feedback"
-        role="status"
-        aria-label="Editor feedback"
-        title={session.status}>{session.status}</span
-      >
-    {/if}
     {#if safetyFlags.intense}<span class="safety-badge">Intense</span>{/if}
     {#if safetyFlags.flashing}<span class="safety-badge">Flashing</span>{/if}
     {#if safetyFlags.strobing}<span class="safety-badge">Strobing</span>{/if}
@@ -2026,6 +2066,26 @@
       </div>
     </div>
   {/if}
+  {#if notices.length}
+    <div class="notices" role="region" aria-label="Notifications">
+      {#each notices as notice, index (notice.id)}
+        <div class="notice" class:error={notice.error}>
+          {#if index === notices.length - 1}<p
+              role="status"
+              aria-label="Editor feedback"
+            >
+              {notice.message}
+            </p>{:else}<p>{notice.message}</p>{/if}
+          <button
+            type="button"
+            class="notice-close"
+            aria-label="Dismiss notification"
+            onclick={() => dismissNotice(notice.id)}><StudioIcon name="close" size={14} /></button
+          >
+        </div>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -2488,13 +2548,64 @@
     border-radius: var(--radius-sm);
     font-size: 12px;
   }
-  .editor-feedback {
-    max-width: min(220px, 100%);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .notices {
+    position: fixed;
+    z-index: 30;
+    right: 16px;
+    bottom: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    max-width: min(420px, calc(100vw - 32px));
+    pointer-events: none;
+  }
+  .notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 10px 10px 14px;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.4;
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius-sm);
+    background: var(--surface2);
+    box-shadow: var(--shadow-popover);
+    pointer-events: auto;
+    animation: notice-in 160ms ease-out;
+  }
+  .notice.error {
+    border-left-color: var(--danger);
+  }
+  .notice p {
+    flex: 1;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .notice-close {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
     color: var(--text-muted);
-    font-size: 12px;
+    border: 0;
+    background: transparent;
+  }
+  @keyframes notice-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .notice {
+      animation: none;
+    }
   }
   .alert {
     min-width: 0;
