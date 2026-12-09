@@ -5,12 +5,10 @@
   import { loadBulbs, loadRooms } from '$lib/api/rooms';
   import type { LibraryItem } from '$lib/api/types';
 
-  type SortOrder = 'title' | 'recent' | 'tracked';
   let items = $state<LibraryItem[]>([]);
   let roomCount = $state<number | null>(null);
   let namedBulbCount = $state<number | null>(null);
   let search = $state('');
-  let sort = $state<SortOrder>('title');
   let loading = $state(true);
   let error = $state('');
   let missingPosters = $state<Record<string, boolean>>({});
@@ -38,22 +36,7 @@
     return () => observer.disconnect();
   });
 
-  const sortedItems = $derived.by(() => {
-    const rows = [...items];
-    if (sort === 'recent')
-      return rows.sort(
-        (a, b) => (Date.parse(b.dateAdded ?? '') || 0) - (Date.parse(a.dateAdded ?? '') || 0)
-      );
-    if (sort === 'tracked')
-      return rows.sort(
-        (a, b) => (b.trackCount ?? 0) - (a.trackCount ?? 0) || a.name.localeCompare(b.name)
-      );
-    return rows.sort((a, b) => a.name.localeCompare(b.name));
-  });
-
   onMount(() => {
-    const saved = localStorage.getItem('olfx-library-sort');
-    if (saved === 'title' || saved === 'recent' || saved === 'tracked') sort = saved;
     void Promise.all([
       loadRooms()
         .then((rooms) => (roomCount = rooms.length))
@@ -127,10 +110,6 @@
     error = '';
     timer = setTimeout(() => void searchItems(value.trim()), 250);
   }
-  function updateSort(value: string) {
-    sort = value as SortOrder;
-    localStorage.setItem('olfx-library-sort', sort);
-  }
   function trackBadge(item: LibraryItem) {
     const count = item.trackCount ?? 0;
     if (count === 0) return 'No track';
@@ -165,16 +144,6 @@
           placeholder="Search movies"
         /></label
       >
-      <label
-        >Sort <select
-          aria-label="Sort"
-          value={sort}
-          onchange={(e) => updateSort(e.currentTarget.value)}
-        >
-          <option value="title">Title A–Z</option><option value="recent">Recently added</option
-          ><option value="tracked">Has a track first</option>
-        </select></label
-      >
     </div>
     {#if error}<p role="alert" class="error">
         Studio can't reach the OpenLightFX plugin. {error}
@@ -197,7 +166,7 @@
         </p>{/if}
     {:else}
       <div class="grid" aria-label="Movies">
-        {#each sortedItems as item (item.itemId)}
+        {#each items as item (item.itemId)}
           <a
             class="movie"
             href={'#/movie/' + encodeURIComponent(item.itemId)}
@@ -261,8 +230,7 @@
   input {
     width: min(360px, 100%);
   }
-  input,
-  select {
+  input {
     font-size: 14px;
   }
   .toolbar label:first-child {
@@ -387,8 +355,7 @@
       align-items: stretch;
       flex-direction: column;
     }
-    .toolbar input,
-    .toolbar select {
+    .toolbar input {
       width: 100%;
       box-sizing: border-box;
     }

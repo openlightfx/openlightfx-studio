@@ -240,7 +240,7 @@ requirement(
 );
 
 requirement(
-  'LIB-001 @fullstack every sort order works and is remembered after reload',
+  'LIB-001 @fullstack the library lists the newest movies first with no Sort control',
   async ({ page, request }) => {
     await openLibrary(page);
     const rows = await api(request, '/OpenLightFX/Studio/Items');
@@ -248,20 +248,12 @@ requirement(
       expect(Date.parse(rows.find((item: any) => item.name === names[index]).dateAdded)).toBe(
         Date.parse(`202${index}-01-01T00:00:00Z`)
       );
-    const expectedOrders: Record<string, string[]> = {
-      recent: ['Clip Without Poster', 'Clip Long', 'Clip Short'],
-      tracked: ['Clip Short', 'Clip Long', 'Clip Without Poster'],
-      title: ['Clip Long', 'Clip Short', 'Clip Without Poster'],
-    };
-    const picker = page.getByLabel('Sort', { exact: true });
-    for (const order of ['recent', 'tracked', 'title']) {
-      const expected = expectedOrders[order];
-      await picker.selectOption(order);
-      await expect(page.locator('a.movie .title')).toHaveText(expected);
-      await page.reload();
-      await expect(picker).toHaveValue(order);
-      await expect(page.locator('a.movie .title')).toHaveText(expected);
-    }
+    await expect(page.locator('a.movie .title')).toHaveText([
+      'Clip Without Poster',
+      'Clip Long',
+      'Clip Short',
+    ]);
+    await expect(page.getByLabel('Sort', { exact: true })).toHaveCount(0);
   }
 );
 

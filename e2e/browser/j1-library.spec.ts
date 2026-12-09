@@ -143,20 +143,14 @@ requirement(
   }
 );
 
-requirement('LIB-001 @browser sort changes card order and survives reload', async ({ page }) => {
-  await mockLibrary(page);
-  const cards = page.locator('a.movie .title');
-  await expect(cards).toHaveText(['Clip Long', 'Clip Short']);
-  await page.getByLabel('Sort', { exact: true }).selectOption('recent');
-  await expect(cards).toHaveText(['Clip Short', 'Clip Long']);
-  await page.reload();
-  await expect(page.getByLabel('Sort', { exact: true })).toHaveValue('recent');
-  await expect(cards).toHaveText(['Clip Short', 'Clip Long']);
-  await page.getByLabel('Sort', { exact: true }).selectOption('tracked');
-  await expect(cards).toHaveText(['Clip Long', 'Clip Short']);
-  await page.getByLabel('Sort', { exact: true }).selectOption('title');
-  await expect(cards).toHaveText(['Clip Long', 'Clip Short']);
-});
+requirement(
+  'LIB-001 @browser cards keep the server order and there is no Sort control',
+  async ({ page }) => {
+    await mockLibrary(page);
+    await expect(page.locator('a.movie .title')).toHaveText(['Clip Short', 'Clip Long']);
+    await expect(page.getByLabel('Sort', { exact: true })).toHaveCount(0);
+  }
+);
 
 requirement(
   'LIB-001 @browser missing and failed posters show title fallbacks without broken images',
