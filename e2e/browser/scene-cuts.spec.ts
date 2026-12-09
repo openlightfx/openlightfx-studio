@@ -132,3 +132,100 @@ test('cached scene cuts remain visible when the server cannot be reached', async
   await openEditor(page);
   await expect(page.locator('.scene-cut')).toHaveCount(2);
 });
+
+test('scene detection progress is a notification that stays until done and can be dismissed', async ({
+  page,
+}) => {
+  let started = false;
+  let finished = false;
+  await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', async (route) => {
+    if (route.request().method() === 'POST') {
+      started = true;
+      return route.fulfill({
+        json: {
+          jobId: 'job-2',
+          itemId: 'm1',
+          state: 'processing',
+          error: '',
+          progress: 0.25,
+          throughMs: 2_500,
+        },
+      });
+    }
+    if (!started) return route.fulfill({ json: { ...cuts, status: 'none', cuts: [] } });
+    if (finished) return route.fulfill({ json: cuts });
+    return route.fulfill({ json: { ...cuts, status: 'running', cuts: [2] } });
+  });
+  await page.route('**/OpenLightFX/Studio/SceneCuts/job-2', (route) =>
+    route.fulfill({
+      json: {
+        jobId: 'job-2',
+        itemId: 'm1',
+        state: finished ? 'done' : 'processing',
+        error: '',
+        progress: finished ? 1 : 0.5,
+        throughMs: finished ? 10_000 : 5_000,
+      },
+    })
+  );
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Detect scenes' }).click();
+  const progress = page.getByRole('status', { name: 'Scene detection progress' });
+  await expect(progress).toContainText(/Detecting scenes… \d+%/);
+  // It does not expire like ordinary notices (4 s), and nothing is left inline next to the transport.
+  await page.waitForTimeout(4500);
+  await expect(progress).toBeVisible();
+  await expect(page.locator('.transport')).not.toContainText('Detecting scenes');
+  // Dismissing hides it for the rest of this run.
+  await progress.locator('xpath=..').getByRole('button', { name: 'Dismiss notification' }).click();
+  await expect(progress).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  await expect(progress).toHaveCount(0);
+  finished = true;
+  await expect(page.locator('.scene-cut')).toHaveCount(2);
+});
+
+test('an undismissed scene detection notification becomes a normal notice when finished', async ({
+  page,
+}) => {
+  let started = false;
+  let finished = false;
+  await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', async (route) => {
+    if (route.request().method() === 'POST') {
+      started = true;
+      return route.fulfill({
+        json: {
+          jobId: 'job-3',
+          itemId: 'm1',
+          state: 'processing',
+          error: '',
+          progress: 0.1,
+          throughMs: 1_000,
+        },
+      });
+    }
+    if (!started) return route.fulfill({ json: { ...cuts, status: 'none', cuts: [] } });
+    if (finished) return route.fulfill({ json: cuts });
+    return route.fulfill({ json: { ...cuts, status: 'running', cuts: [2] } });
+  });
+  await page.route('**/OpenLightFX/Studio/SceneCuts/job-3', (route) =>
+    route.fulfill({
+      json: {
+        jobId: 'job-3',
+        itemId: 'm1',
+        state: finished ? 'done' : 'processing',
+        error: '',
+        progress: finished ? 1 : 0.5,
+        throughMs: finished ? 10_000 : 5_000,
+      },
+    })
+  );
+  await openEditor(page);
+  await page.getByRole('button', { name: 'Detect scenes' }).click();
+  await expect(page.getByRole('status', { name: 'Scene detection progress' })).toBeVisible();
+  finished = true;
+  await expect(page.getByRole('status', { name: 'Scene detection progress' })).toHaveCount(0);
+  await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText(
+    'Scene detection finished'
+  );
+});

@@ -220,7 +220,7 @@ export const EDITOR_COMMANDS: readonly EditorCommand[] = [
     chords: ['PageUp'],
     scope: 'timeline',
     enabledReason: ({ session }) =>
-      session.canNavigateKeyframe(-1) ? undefined : 'No earlier keyframe in this lane',
+      session.canNavigateKeyframe(-1) ? undefined : 'No earlier keyframe',
     execute: ({ session }) => session.navigateKeyframe(-1),
   },
   {
@@ -229,7 +229,7 @@ export const EDITOR_COMMANDS: readonly EditorCommand[] = [
     chords: ['PageDown'],
     scope: 'timeline',
     enabledReason: ({ session }) =>
-      session.canNavigateKeyframe(1) ? undefined : 'No later keyframe in this lane',
+      session.canNavigateKeyframe(1) ? undefined : 'No later keyframe',
     execute: ({ session }) => session.navigateKeyframe(1),
   },
   {

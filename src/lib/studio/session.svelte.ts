@@ -113,7 +113,12 @@ import {
   type TrackSummary,
 } from '$lib/api/client';
 import { mergeSceneCuts, readSceneCutCache, writeSceneCutCache } from '$lib/studio/scene-cut-cache';
-import { failedProxyMessage, proxyPlayReason, seekPastHorizon } from '$lib/studio/proxy-playback';
+import {
+  failedProxyMessage,
+  horizonLabel,
+  proxyPlayReason,
+  seekPastHorizon,
+} from '$lib/studio/proxy-playback';
 import { setPendingImport, takePendingImport } from '$lib/studio/pending-import';
 import { framePosition } from '$lib/studio/frame-position';
 import { LatestSeekScheduler } from '$lib/studio/latest-seek';
@@ -332,6 +337,14 @@ export class StudioSession {
         ? 'Loading local video'
         : 'Loading edit proxy'
       : '';
+  }
+
+  /** Progress text while the edit proxy is still being built; empty otherwise. */
+  get proxyBuildingMessage(): string {
+    if (this.screenTransport || this.media?.proxy.state !== 'building') return '';
+    return this.pendingSeekMs != null
+      ? horizonLabel(this.media.proxy.encodedThroughMs ?? 0)
+      : 'Preparing edit proxy…';
   }
 
   get canPlay(): boolean {
@@ -1392,18 +1405,12 @@ export class StudioSession {
 
   canNavigateKeyframe(direction: 1 | -1): boolean {
     if (!this.track) return false;
-    const frames = this.activeChannelId
-      ? this.track.keyframes.filter((frame) => frame.channelId === this.activeChannelId)
-      : this.track.keyframes;
-    return adjacentKeyframeTime(frames, this.playheadMs, direction) != null;
+    return adjacentKeyframeTime(this.track.keyframes, this.playheadMs, direction) != null;
   }
 
   navigateKeyframe(direction: 1 | -1): void {
     if (!this.track) return;
-    const active = this.activeChannelId
-      ? this.track.keyframes.filter((frame) => frame.channelId === this.activeChannelId)
-      : this.track.keyframes;
-    const time = adjacentKeyframeTime(active, this.playheadMs, direction);
+    const time = adjacentKeyframeTime(this.track.keyframes, this.playheadMs, direction);
     if (time != null) this.seek(time);
   }
 
@@ -1753,10 +1760,6 @@ export class StudioSession {
       { ...this.track, keyframes: [...this.track.keyframes, created] },
       `Keyframe at ${time} ms on channel ${channel}`
     );
-  }
-
-  clearActiveChannel(): void {
-    this.activeChannelId = null;
   }
 
   addAtPlayhead(): void {

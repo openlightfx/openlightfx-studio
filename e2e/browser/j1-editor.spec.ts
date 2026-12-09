@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test';
 import fs from 'node:fs';
 import { decodeTrack, encodeTrack } from '../../src/lib/domain';
+import { seekToMs } from '../harness/browser';
 import { requirement } from '../harness/requirement';
 
 const movie = {
@@ -208,17 +209,10 @@ requirement(
   async ({ page }) => {
     await openEditor(page);
     await addKeyframe(page);
-    const time = await page.getByLabel('Keyframe time').inputValue();
-    await page.getByLabel('Go to time').fill(time);
-    await page.getByLabel('Go to time').press('Enter');
-    await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toHaveAttribute(
-      'aria-valuenow',
-      '3000'
-    );
+    await seekToMs(page, 3000);
     await expect
       .poll(() => page.locator('video').evaluate((node) => (node as HTMLVideoElement).currentTime))
       .toBeCloseTo(3, 2);
-    await page.getByLabel('Go to time').blur();
     await page.keyboard.press('k');
     const downloaded = page.waitForEvent('download');
     await fileMenu(page, '^Export');
@@ -699,9 +693,10 @@ requirement(
     await page.locator('.lane-name').first().click();
     await expect(page.getByLabel('Channel default color')).toBeVisible();
     await page.getByRole('button', { name: 'Help', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'How Studio works' }).click();
+    await expect(page.getByRole('menuitem', { name: 'How Studio works' })).toHaveCount(0);
+    await page.getByRole('menuitem', { name: 'Keyboard shortcuts' }).click();
     const dialog = page.getByRole('dialog');
-    await expect(dialog).toContainText('Its layout determines');
+    await expect(dialog).toContainText('Keyboard shortcuts');
     await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();

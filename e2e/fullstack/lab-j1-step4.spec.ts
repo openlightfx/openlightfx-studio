@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const root = process.cwd();
 const { requirement } = await import(pathToFileURL(`${root}/e2e/harness/requirement.ts`).href);
-const { decodeTrack, encodeTrack, formatElapsedTime } = await import(
+const { decodeTrack, encodeTrack } = await import(
   pathToFileURL(`${root}/src/lib/domain/index.ts`).href
 );
 const { waitForObservation } = await import(
@@ -182,9 +182,12 @@ requirement(
     );
     expect(targetMs).toBeGreaterThan(proxy.encodedThroughMs);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    const target = page.getByLabel('Go to time', { exact: true });
-    await target.fill(formatElapsedTime(targetMs));
-    await target.press('Enter');
+    const ruler = page.getByRole('slider', { name: 'Timeline ruler' });
+    const rulerBox = (await ruler.boundingBox())!;
+    await page.mouse.click(
+      rulerBox.x + (rulerBox.width * targetMs) / Number(await ruler.getAttribute('aria-valuemax')),
+      rulerBox.y + rulerBox.height / 2
+    );
     await expect(page.getByText(/Still encoding to/)).toBeVisible();
     await expect
       .poll(

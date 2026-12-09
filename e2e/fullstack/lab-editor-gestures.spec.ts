@@ -68,14 +68,34 @@ async function add(page: Page, lane: number, time: number, hex: string, brightne
   await page.getByLabel('Hex', { exact: true }).fill(hex);
   await page.getByLabel('Brightness value', { exact: true }).fill(brightness);
 }
+// There is no typed "go to time" field: click the ruler, then step frames to the exact value.
+async function seekToMs(page: Page, targetMs: number) {
+  const ruler = page.getByRole('slider', { name: 'Timeline ruler' });
+  const duration = Number(await ruler.getAttribute('aria-valuemax'));
+  const box = (await ruler.boundingBox())!;
+  await page.mouse.click(box.x + (box.width * targetMs) / duration, box.y + box.height / 2);
+  const now = async () => Number(await ruler.getAttribute('aria-valuenow'));
+  const step = (direction: 'Next frame' | 'Previous frame') =>
+    page.getByRole('button', { name: direction }).click();
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const before = await now();
+    if (before === targetMs) break;
+    if (Math.abs(before - targetMs) <= 1) {
+      // The video already sits within a millisecond of the frame, so stepping to it is a no-op.
+      // Back off one frame and step forward again to land on the exact time.
+      await step('Previous frame');
+      await expect.poll(now).toBeLessThan(targetMs - 1);
+      await step('Next frame');
+      await expect.poll(now).toBe(targetMs);
+      break;
+    }
+    await step(before < targetMs ? 'Next frame' : 'Previous frame');
+    await expect.poll(now).not.toBe(before);
+  }
+  await expect(ruler).toHaveAttribute('aria-valuenow', String(targetMs));
+}
 async function goTo(page: Page, seconds: number) {
-  const field = page.getByLabel('Go to time', { exact: true });
-  await field.fill(`00:00:${seconds.toFixed(3).padStart(6, '0')}`);
-  await field.press('Enter');
-  await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toHaveAttribute(
-    'aria-valuenow',
-    String(seconds * 1000)
-  );
+  await seekToMs(page, seconds * 1000);
   await page.locator('.lane-canvas').first().focus();
 }
 async function readTrack(request: APIRequestContext, id: string) {

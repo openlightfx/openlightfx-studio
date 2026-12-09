@@ -3,7 +3,6 @@
   import { onMount, untrack } from 'svelte';
   import { effectActiveAt, samplePreviewChannel } from '$lib/domain';
   import PluginFramePicker from './PluginFramePicker.svelte';
-  import EditorGoToTime from './editor/EditorGoToTime.svelte';
   import EditorInspector from './editor/EditorInspector.svelte';
   import EditorMarkers from './editor/EditorMarkers.svelte';
   import EditorTimeline from './editor/EditorTimeline.svelte';
@@ -193,7 +192,6 @@
   }
   let settingsOpen = $state(false);
   let settingsTab = $state<'settings' | 'markers'>('settings');
-  let aboutOpen = $state(false);
   let generationOpen = $state(false);
   let generationBusy = $state(false);
   let generationProgress = $state(0);
@@ -272,7 +270,20 @@
   const selected = $derived(session.primaryKeyframe);
 
   // Editor feedback (session.status) is shown as short-lived notifications, not inline text.
-  type EditorNotice = { id: number; message: string; error: boolean; at: number };
+  type EditorNotice = {
+    id: number;
+    message: string;
+    error: boolean;
+    at: number;
+    /** Progress notices stay until their work finishes (or the user dismisses them). */
+    key?: ProgressKey;
+    persistent?: boolean;
+  };
+  type ProgressKey = 'scenes' | 'proxy';
+  const PROGRESS_LABELS: Record<ProgressKey, string> = {
+    scenes: 'Scene detection progress',
+    proxy: 'Edit proxy progress',
+  };
   const SAVE_STATES = ['', 'Saved', 'Saving…', 'Unsaved changes'];
   const NOTICE_MS = 4000;
   const ERROR_NOTICE_MS = 8000;
@@ -282,10 +293,45 @@
   let noticeSeq = 0;
   const noticeTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
+  // A progress notice the user dismissed stays hidden until that run ends.
+  const progressDismissed = new Set<ProgressKey>();
+
   function dismissNotice(id: number) {
     clearTimeout(noticeTimers.get(id));
     noticeTimers.delete(id);
     notices = notices.filter((notice) => notice.id !== id);
+  }
+  function closeNotice(notice: EditorNotice) {
+    if (notice.persistent && notice.key) progressDismissed.add(notice.key);
+    dismissNotice(notice.id);
+  }
+  /**
+   * Show or update a non-expiring notice while work runs. An empty message means the work ended:
+   * the notice becomes a normal expiring one when `doneMessage` is given, otherwise it goes away.
+   */
+  function setProgressNotice(key: ProgressKey, message: string, doneMessage = '') {
+    const existing = notices.find((notice) => notice.key === key && notice.persistent);
+    if (message) {
+      if (progressDismissed.has(key)) return;
+      if (!existing) {
+        notices = [
+          ...notices,
+          { id: ++noticeSeq, message, error: false, at: Date.now(), key, persistent: true },
+        ];
+      } else if (existing.message !== message) {
+        notices = notices.map((notice) => (notice === existing ? { ...notice, message } : notice));
+      }
+      return;
+    }
+    progressDismissed.delete(key);
+    if (!existing) return;
+    if (!doneMessage) {
+      dismissNotice(existing.id);
+      return;
+    }
+    const finished = { ...existing, message: doneMessage, persistent: false, at: Date.now() };
+    notices = notices.map((notice) => (notice === existing ? finished : notice));
+    scheduleNotice(finished);
   }
   function scheduleNotice(notice: EditorNotice) {
     clearTimeout(noticeTimers.get(notice.id));
@@ -297,15 +343,16 @@
   function pushNotice(message: string) {
     const now = Date.now();
     const error = /fail|error|could not|can't|cannot|unreachable/i.test(message);
-    const last = notices.at(-1);
+    const last = notices.findLast((notice) => !notice.persistent);
     if (last && !last.error && !error && now - last.at < NOTICE_MERGE_MS) {
       const updated = { ...last, message, at: now };
-      notices = [...notices.slice(0, -1), updated];
+      notices = notices.map((item) => (item === last ? updated : item));
       scheduleNotice(updated);
       return;
     }
-    const notice = { id: ++noticeSeq, message, error, at: now };
-    notices = [...notices, notice].slice(-3);
+    const notice: EditorNotice = { id: ++noticeSeq, message, error, at: now };
+    const transient = [...notices.filter((item) => !item.persistent), notice].slice(-3);
+    notices = [...notices.filter((item) => item.persistent), ...transient];
     for (const id of noticeTimers.keys())
       if (!notices.some((item) => item.id === id)) dismissNotice(id);
     scheduleNotice(notice);
@@ -313,6 +360,23 @@
   $effect(() => {
     const message = session.status;
     if (!SAVE_STATES.includes(message)) untrack(() => pushNotice(message));
+  });
+  const sceneProgressMessage = $derived(
+    session.sceneCutBusy || session.sceneCuts?.status === 'running'
+      ? `Detecting scenes${
+          session.sceneCutProgress > 0 ? `… ${Math.round(session.sceneCutProgress * 100)}%` : '…'
+        }`
+      : ''
+  );
+  $effect(() => {
+    const message = sceneProgressMessage;
+    const done = session.sceneCuts?.status === 'ready' ? 'Scene detection finished' : '';
+    untrack(() => setProgressNotice('scenes', message, done));
+  });
+  $effect(() => {
+    const message = session.proxyBuildingMessage;
+    const done = session.media?.proxy.state === 'ready' ? 'Edit proxy ready' : '';
+    untrack(() => setProgressNotice('proxy', message, done));
   });
   $effect(() => () => {
     for (const timer of noticeTimers.values()) clearTimeout(timer);
@@ -1021,7 +1085,6 @@
         leavePrompt = false;
         settingsOpen = false;
         session.helpOpen = false;
-        aboutOpen = false;
         session.pendingRoute = '';
       } else if (event.key === 'Tab') {
         const items = controls();
@@ -1281,13 +1344,6 @@
                     session.helpOpen = true;
                   }}>Keyboard shortcuts</button
                 >
-                <button
-                  role="menuitem"
-                  onclick={() => {
-                    menu = '';
-                    aboutOpen = true;
-                  }}>How Studio works</button
-                >
               {/if}
             </div>
           {/if}
@@ -1473,7 +1529,9 @@
         </div>
       {/if}
       <div class="video-stage">
-        {#if session.playReason}<p class="play-reason">{session.playReason}</p>{/if}
+        {#if session.playReason && !session.proxyBuildingMessage}<p class="play-reason">
+            {session.playReason}
+          </p>{/if}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video
           bind:this={video}
@@ -1533,12 +1591,12 @@
         </div>
       {/if}
       <div class="transport">
-        <div class="transport-group" role="group" aria-label="Playback">
+        <div class="transport-row" role="group" aria-label="Transport">
           <button
             aria-label="Skip back 5 seconds"
             disabled={screen.connected && (!screen.ready || !screen.canSeek)}
             title="Skip back 5 seconds (Shift+←)"
-            onclick={() => session.skip(-1)}><span aria-hidden="true">−5s</span></button
+            onclick={() => session.skip(-1)}><StudioIcon name="skip-back-5" size={18} /></button
           >
           <button
             aria-label="Previous chapter"
@@ -1546,7 +1604,24 @@
               (screen.connected && (!screen.ready || !screen.canSeek))}
             title={session.chapterNavigationReason(-1) ?? 'Previous chapter'}
             onclick={() => session.navigateChapter(-1)}
-            ><StudioIcon name="rewind" size={17} /><span aria-hidden="true">Ch</span></button
+            ><StudioIcon name="chapter-prev" size={18} /></button
+          >
+          <button
+            aria-label="Previous scene"
+            disabled={!session.canNavigateScene(-1)}
+            title={session.sceneNavigationReason(-1) ??
+              `Previous scene (${commandChord('previous-scene')})`}
+            onclick={() => runCommand('previous-scene')}
+            ><StudioIcon name="scene-prev" size={18} /></button
+          >
+          <button
+            aria-label="Previous keyframe"
+            title={session.canNavigateKeyframe(-1)
+              ? 'Previous keyframe (PageUp)'
+              : 'No earlier keyframe'}
+            disabled={!session.canNavigateKeyframe(-1)}
+            onclick={() => session.navigateKeyframe(-1)}
+            ><StudioIcon name="key-prev" size={18} /></button
           >
           <button
             aria-label="Previous frame"
@@ -1556,7 +1631,7 @@
               : Number.isFinite(session.media?.proxy.fps) && session.media!.proxy.fps > 0
                 ? 'Previous frame (←)'
                 : 'Previous frame (←; using 24 fps fallback because proxy frame rate is unavailable)'}
-            onclick={() => session.step(-1)}><StudioIcon name="previous" size={17} /></button
+            onclick={() => session.step(-1)}><StudioIcon name="frame-prev" size={18} /></button
           >
           <button
             class="play-button"
@@ -1574,7 +1649,23 @@
               : Number.isFinite(session.media?.proxy.fps) && session.media!.proxy.fps > 0
                 ? 'Next frame (→)'
                 : 'Next frame (→; using 24 fps fallback because proxy frame rate is unavailable)'}
-            onclick={() => session.step(1)}><StudioIcon name="next" size={17} /></button
+            onclick={() => session.step(1)}><StudioIcon name="frame-next" size={18} /></button
+          >
+          <button
+            aria-label="Next keyframe"
+            title={session.canNavigateKeyframe(1)
+              ? 'Next keyframe (PageDown)'
+              : 'No later keyframe'}
+            disabled={!session.canNavigateKeyframe(1)}
+            onclick={() => session.navigateKeyframe(1)}
+            ><StudioIcon name="key-next" size={18} /></button
+          >
+          <button
+            aria-label="Next scene"
+            disabled={!session.canNavigateScene(1)}
+            title={session.sceneNavigationReason(1) ?? `Next scene (${commandChord('next-scene')})`}
+            onclick={() => runCommand('next-scene')}
+            ><StudioIcon name="scene-next" size={18} /></button
           >
           <button
             aria-label="Next chapter"
@@ -1582,65 +1673,18 @@
               (screen.connected && (!screen.ready || !screen.canSeek))}
             title={session.chapterNavigationReason(1) ?? 'Next chapter'}
             onclick={() => session.navigateChapter(1)}
-            ><span aria-hidden="true">Ch</span><StudioIcon name="forward" size={17} /></button
+            ><StudioIcon name="chapter-next" size={18} /></button
           >
           <button
             aria-label="Skip forward 5 seconds"
             disabled={screen.connected && (!screen.ready || !screen.canSeek)}
             title="Skip forward 5 seconds (Shift+→)"
-            onclick={() => session.skip(1)}><span aria-hidden="true">+5s</span></button
+            onclick={() => session.skip(1)}><StudioIcon name="skip-forward-5" size={18} /></button
           >
-          <time>{timeLabel}</time>
         </div>
-        <div class="transport-group" role="group" aria-label="Navigate">
-          <button
-            aria-label="Previous scene"
-            disabled={!session.canNavigateScene(-1)}
-            title={session.sceneNavigationReason(-1) ??
-              `Previous scene (${commandChord('previous-scene')})`}
-            onclick={() => runCommand('previous-scene')}>Previous scene</button
-          >
-          <button
-            aria-label="Next scene"
-            disabled={!session.canNavigateScene(1)}
-            title={session.sceneNavigationReason(1) ?? `Next scene (${commandChord('next-scene')})`}
-            onclick={() => runCommand('next-scene')}>Next scene</button
-          >
-          <button
-            class="tool-toggle"
-            aria-label="All lanes"
-            aria-pressed={!session.activeChannelId}
-            title={session.activeChannelId
-              ? 'Keyframe steps search every lane. Click to limit them to the selected lane.'
-              : 'Keyframe steps search every lane'}
-            onclick={() => session.clearActiveChannel()}>All lanes</button
-          >
-          <button
-            aria-label="Previous keyframe"
-            title={session.canNavigateKeyframe(-1)
-              ? `Previous keyframe (PageUp), ${session.activeChannelId ? 'active lane' : 'all lanes'}`
-              : `No earlier keyframe in ${session.activeChannelId ? 'this lane' : 'any lane'}`}
-            disabled={!session.canNavigateKeyframe(-1)}
-            onclick={() => session.navigateKeyframe(-1)}>Previous key</button
-          >
-          <button
-            aria-label="Next keyframe"
-            title={session.canNavigateKeyframe(1)
-              ? `Next keyframe (PageDown), ${session.activeChannelId ? 'active lane' : 'all lanes'}`
-              : `No later keyframe in ${session.activeChannelId ? 'this lane' : 'any lane'}`}
-            disabled={!session.canNavigateKeyframe(1)}
-            onclick={() => session.navigateKeyframe(1)}>Next key</button
-          >
-          <EditorGoToTime {session} />
-        </div>
+        <time>{timeLabel}</time>
       </div>
-      {#if session.sceneCutBusy || session.sceneCuts?.status === 'running'}
-        <p class="scene-cut-status" role="status">
-          Detecting scenes{session.sceneCutProgress > 0
-            ? `… ${Math.round(session.sceneCutProgress * 100)}%`
-            : '…'}
-        </p>
-      {:else if session.sceneCuts?.status === 'none' || session.sceneCuts?.status === 'stale'}
+      {#if session.sceneCuts?.status === 'none' || session.sceneCuts?.status === 'stale'}
         <p class="scene-cut-status">
           {session.sceneCuts.status === 'stale'
             ? 'Scene cuts are out of date.'
@@ -1788,41 +1832,6 @@
           {/each}
         </ul>
         <button onclick={() => (session.helpOpen = false)}>Close</button>
-      </div>
-    </div>
-  {/if}
-  {#if aboutOpen}
-    <div class="modal-backdrop">
-      <div
-        class="leave-dialog"
-        use:dialogFocus
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="about-title"
-      >
-        <h2 id="about-title">How Studio works</h2>
-        <p>
-          1. Set up a room: choose its screen, find and identify its bulbs, then place them around
-          the screen.
-        </p>
-        <p>2. Pick a movie from your Emby Library.</p>
-        <p>
-          3. Open or create a lighting track. Its layout determines the timeline's channels, not
-          individual bulbs.
-        </p>
-        <p>
-          4. Use the ruler to seek, click a lane to add a keyframe, and edit its color and
-          brightness. Choose a room and turn Lights on to preview. Save keeps your track; Export
-          downloads a copy.
-        </p>
-        <p>
-          5. Turn Screen on to play the movie on the selected room's Emby screen. Play, pause, and
-          ruler seeks control that screen; the TV remote also updates the editor. Turn Lights on to
-          preview your unsaved draft alongside it. Disconnecting pauses the movie and stops light
-          preview. Frame stepping uses local preview only. Screen preview does not save or activate
-          a track.
-        </p>
-        <button onclick={() => (aboutOpen = false)}>Close</button>
       </div>
     </div>
   {/if}
@@ -2068,9 +2077,14 @@
   {/if}
   {#if notices.length}
     <div class="notices" role="region" aria-label="Notifications">
-      {#each notices as notice, index (notice.id)}
+      {#each notices as notice (notice.id)}
         <div class="notice" class:error={notice.error}>
-          {#if index === notices.length - 1}<p
+          {#if notice.persistent && notice.key}<p
+              role="status"
+              aria-label={PROGRESS_LABELS[notice.key]}
+            >
+              {notice.message}
+            </p>{:else if notice.id === notices.findLast((item) => !item.persistent)?.id}<p
               role="status"
               aria-label="Editor feedback"
             >
@@ -2080,7 +2094,7 @@
             type="button"
             class="notice-close"
             aria-label="Dismiss notification"
-            onclick={() => dismissNotice(notice.id)}><StudioIcon name="close" size={14} /></button
+            onclick={() => closeNotice(notice)}><StudioIcon name="close" size={14} /></button
           >
         </div>
       {/each}
@@ -2427,24 +2441,27 @@
   }
   .transport {
     display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0 4px;
+  }
+  .transport-row {
+    display: flex;
     justify-content: center;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px 16px;
-    padding: 8px 0 4px;
-  }
-  .transport-group {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
     min-width: 0;
   }
   .transport time {
     font: 12px var(--font-mono);
     color: var(--text);
-    margin-left: 4px;
+    text-align: center;
     white-space: nowrap;
+  }
+  .transport-row .play-button {
+    margin: 0 8px;
   }
   .scene-cut-status {
     margin: 0 0 8px;
@@ -2461,15 +2478,6 @@
   }
   .transport button:hover:not(:disabled) {
     background: var(--surface2);
-  }
-  .transport button[aria-pressed='true'] {
-    color: var(--on-accent);
-    border-color: transparent;
-    background: var(--accent);
-    font-weight: 650;
-  }
-  .transport button[aria-pressed='true']:hover:not(:disabled) {
-    background: var(--accent-hover);
   }
   .transport .play-button {
     background: var(--text);

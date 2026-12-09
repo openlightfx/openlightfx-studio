@@ -716,7 +716,9 @@ requirement(
     const rulerBox = await ruler.boundingBox();
     expect(rulerBox).toBeTruthy();
     await page.mouse.click(rulerBox!.x + targetX, rulerBox!.y + rulerBox!.height / 2);
-    await expect(page.locator('.play-reason')).toContainText(/still encoding to \d{2}:\d{2}/i);
+    await expect(page.getByRole('status', { name: 'Edit proxy progress' })).toContainText(
+      /still encoding to \d{2}:\d{2}/i
+    );
     expect(urls.some((url) => /Transcode/i.test(url))).toBe(false);
     // The video plays from the HttpOnly ticket, not a token in the URL or a script-readable cookie.
     expect(urls.some((url) => /Proxy\/Media.*api_key/i.test(url))).toBe(false);

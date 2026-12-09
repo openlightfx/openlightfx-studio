@@ -25,6 +25,22 @@
     'fit-selection': 'M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5M12 8v8',
     'fit-frame': 'M6 4h12v16H6zM6 8h12M6 16h12M9 8v8',
     close: 'M6 6l12 12M18 6 6 18',
+    // Transport: 5-second skips (circular arrow with a 5), chapter (bar + double triangle),
+    // scene cut (clapperboard with a direction chevron), keyframe (bar + diamond), frame step.
+    'skip-back-5':
+      'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M14.5 9.5h-3l-.5 2.6c.5-.4 1.1-.5 1.7-.4a1.6 1.6 0 0 1 0 3.2c-.6.1-1.2-.1-1.7-.5',
+    'skip-forward-5':
+      'M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5M14.5 9.5h-3l-.5 2.6c.5-.4 1.1-.5 1.7-.4a1.6 1.6 0 0 1 0 3.2c-.6.1-1.2-.1-1.7-.5',
+    'chapter-prev': 'M3 5v14M12 5l-7 7 7 7V5Zm9 0-7 7 7 7V5Z',
+    'chapter-next': 'M21 5v14M12 5l7 7-7 7V5ZM3 5l7 7-7 7V5Z',
+    'scene-prev': 'M4 4h16v6H4V4Zm0 6v10h16V10M9 4l-2 6m6-6-2 6m6-6-2 6M14 14l-3 3 3 3',
+    'scene-next': 'M4 4h16v6H4V4Zm0 6v10h16V10M9 4l-2 6m6-6-2 6m6-6-2 6M10 14l3 3-3 3',
+    'key-prev': 'M4 5v14M14 6l5 6-5 6-5-6 5-6Z',
+    'key-next': 'M20 5v14M10 6l-5 6 5 6 5-6-5-6Z',
+    'frame-prev':
+      'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM13.5 8.5 10 12l3.5 3.5',
+    'frame-next':
+      'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM10.5 8.5 14 12l-3.5 3.5',
   };
 </script>
 

@@ -38,11 +38,10 @@ test('editor preview, navigation, time, and the inspector say what they edit', a
   );
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   const transport = page.locator('.transport');
-  await expect(transport.getByLabel('Go to time')).toBeVisible();
+  await expect(transport.getByLabel('Go to time')).toHaveCount(0);
   await expect(transport.getByRole('button', { name: 'Previous keyframe' })).toBeVisible();
   await expect(transport.getByRole('button', { name: 'Skip back 5 seconds' })).toBeVisible();
   await expect(transport.getByRole('button', { name: 'Next scene' })).toBeVisible();
-  await expect(page.locator('.timeline-tools').getByLabel('Go to time')).toHaveCount(0);
   await page.getByRole('button', { name: 'Effects', exact: true }).click();
   await expect(page.locator('.effect-hint')).toContainText('Drag it onto a lane');
   await page.getByRole('button', { name: 'Effects', exact: true }).click();

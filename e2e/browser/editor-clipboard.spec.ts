@@ -1,17 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { blackKeyframe, newTrackFromMovie } from '../../src/lib/domain';
-import { openFixtureEditor } from '../harness/browser';
+import { openFixtureEditor, seekToMs } from '../harness/browser';
 import { ActiveEditorPage } from '../pages/active-editor-page';
 
 async function goTo(page: Page, time: string) {
-  const field = page.getByLabel('Go to time', { exact: true });
-  await field.fill(`00:${time}`);
-  await field.press('Enter');
-  await expect(field).toHaveAttribute('aria-invalid', 'false');
-  await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toHaveAttribute(
-    'aria-valuenow',
-    String(Number(time.slice(3, 5)) * 1000)
-  );
+  await seekToMs(page, Number(time.slice(3, 5)) * 1000);
   await page.locator('.lane-canvas').first().focus();
 }
 async function clipboardAction(page: Page, name: string) {
