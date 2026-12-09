@@ -1578,18 +1578,6 @@
           ></div>
         {/each}
       </div>
-      {#if session.overlayVisible}
-        <div class="light-legend" aria-label="Channel colors at the playhead">
-          {#each session.channels as channel (channel.id)}
-            {@const light = session.overlayState(channel.id)}
-            <span class:off={!light.lit}>
-              <i style={light.lit ? `background:rgb(${light.rgb})` : ''}></i>
-              {positionLabel(channel.spatialHint)}
-              {#if !light.lit}<em>off</em>{/if}
-            </span>
-          {/each}
-        </div>
-      {/if}
       <div class="transport">
         <div class="transport-row" role="group" aria-label="Transport">
           <button
@@ -2399,38 +2387,6 @@
   .SPATIAL_CEILING.off,
   .SPATIAL_FLOOR.off {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 55%, transparent);
-  }
-  .light-legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
-    padding: 6px 2px 0;
-    color: var(--text-muted);
-    font-size: 11px;
-  }
-  .light-legend span {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-  }
-  .light-legend i {
-    width: 14px;
-    height: 14px;
-    border: 1px solid var(--border-strong);
-    border-radius: 3px;
-  }
-  .light-legend .off i {
-    background: repeating-linear-gradient(
-      -45deg,
-      transparent,
-      transparent 2px,
-      var(--border-strong) 2px,
-      var(--border-strong) 3px
-    );
-  }
-  .light-legend em {
-    color: var(--text-subtle);
-    font-style: normal;
   }
   .play-reason {
     position: absolute;
