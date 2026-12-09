@@ -65,7 +65,7 @@ test(`LAB- ${mode} Emby playback: UI authors, saves, activates and lights both b
     await row.locator('.place-menu').getByRole('button', { name, exact: true }).click();
   }
   await page.getByRole('button', { name: 'Save room', exact: true }).click();
-  await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('group', { name: 'Placed bulb' })).toHaveCount(2);
   await page.goto(
     `${base}/emby/OpenLightFX/studio/?api_key=${process.env.OLFX_API_KEY}#/movie/${movie.id}`

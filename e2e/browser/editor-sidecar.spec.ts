@@ -151,13 +151,10 @@ for (const failure of [
         sidecar,
         projectReadErrors: [{ status: failure.status, message: failure.message }],
       });
-      const warning = page.getByRole('alert', { name: 'Project sidecar unavailable' });
+      const warning = page
+        .getByRole('region', { name: 'Notifications' })
+        .getByRole('alert', { name: 'Project sidecar unavailable' });
       await expect(warning).toBeVisible();
-      const messageBox = await warning.boundingBox();
-      const workspaceBox = await page.locator('.workspace').boundingBox();
-      expect(messageBox).not.toBeNull();
-      expect(workspaceBox).not.toBeNull();
-      expect(messageBox!.y + messageBox!.height).toBeLessThanOrEqual(workspaceBox!.y);
       await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toBeVisible();
       if (failure.name === 'forbidden') {
         const retry = warning.getByRole('button', { name: 'Retry project load' });

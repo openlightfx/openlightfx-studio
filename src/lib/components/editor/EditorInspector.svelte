@@ -3,6 +3,7 @@
   import type { StudioSession } from '$lib/studio/session.svelte';
   import { inspectorSelection, type SelectionValue } from '$lib/domain/inspector-selection';
   import { onMount } from 'svelte';
+  import { syncNotice } from '$lib/stores/notify.svelte';
 
   function display<T>(field: SelectionValue<T>): T | '' {
     return field.kind === 'uniform' ? field.value : '';
@@ -29,6 +30,28 @@
   }>();
 
   let collapsed = $state(false);
+  // Validation messages go to the one app-wide notification region; the fields keep their
+  // aria-describedby text for assistive technology.
+  syncNotice('property-draft-error', () =>
+    session.propertyDraftError
+      ? {
+          message: session.propertyDraftError,
+          kind: 'error',
+          onclose: () => (session.propertyDraftError = ''),
+        }
+      : null
+  );
+  syncNotice('hex-error', () =>
+    session.hexError
+      ? { message: session.hexError, kind: 'error', onclose: () => (session.hexError = '') }
+      : null
+  );
+  syncNotice('kelvin-error', () =>
+    session.kelvinError
+      ? { message: session.kelvinError, kind: 'error', onclose: () => (session.kelvinError = '') }
+      : null
+  );
+
   onMount(() => {
     collapsed = window.matchMedia('(max-width: 750px)').matches;
   });
@@ -263,13 +286,7 @@
         that property.
       </p>
     {/if}
-    <div id="property-draft-error">
-      {#if session.propertyDraftError}<p class="error" role="alert">
-          {session.propertyDraftError}
-        </p>{/if}
-    </div>
-    {#if session.hexError}<p class="error" role="alert">{session.hexError}</p>{/if}
-    {#if session.kelvinError}<p class="error" role="alert">{session.kelvinError}</p>{/if}
+    <span id="property-draft-error" class="sr-only">{session.propertyDraftError}</span>
     <label
       >Time <input
         class="time-field"
@@ -378,7 +395,6 @@
         Temperature preview
       </p>
     {/if}
-    {#if fields.mode.kind === 'mixed'}<p role="status">Mixed RGB and Kelvin modes</p>{/if}
     {#if session.kelvinOn || fields.mode.kind === 'mixed'}
       <label
         >Color temperature <input

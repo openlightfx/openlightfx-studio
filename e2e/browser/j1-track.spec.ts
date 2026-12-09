@@ -107,13 +107,13 @@ requirement(
       }
     );
     await selector.selectOption('none');
-    await expect(page.getByRole('status')).toContainText('Lighting is off for this movie.');
+    await expect.poll(() => changes.length).toBe(1);
     expect(changes[0]).toMatchObject({ disabled: true });
     await expect(page.getByText('Plays in Emby')).toHaveCount(0);
     await page.reload();
     await expect(selector).toHaveValue('none');
     await selector.selectOption('track:track-b');
-    await expect(page.getByRole('status')).toContainText('Active track saved.');
+    await expect.poll(() => changes.length).toBe(2);
     expect(changes[1]).toMatchObject({ trackId: 'track-b' });
     await expect(page.locator('.track-row').nth(1)).toContainText('Plays in Emby');
     await expect(page.getByRole('link', { name: 'Go To Emby' })).toHaveAttribute(
@@ -149,9 +149,10 @@ requirement(
     await page.reload();
     await expect(page.getByLabel('Active Track')).toHaveValue('track:track-a');
     await expect(page.getByLabel('Active Track')).toBeDisabled();
-    await expect(
-      page.getByText('Only an Emby administrator can change the active track.')
-    ).toBeVisible();
+    await expect(page.locator('.active-track')).toHaveAttribute(
+      'title',
+      'Only an Emby administrator can change the active track.'
+    );
     await expect(page.getByRole('link', { name: 'Go To Emby' })).toBeVisible();
   }
 );
@@ -361,7 +362,9 @@ requirement(
       })
     );
     await page.reload();
-    await expect(page.locator('.track-row')).toContainText("Can't open: V-004");
+    await expect(
+      page.locator('.track-row').getByRole('button', { name: "Can't open" })
+    ).toHaveAttribute('title', /Can't open: V-004/);
     await expect(
       page.locator('.track-row').getByRole('button', { name: 'Open', exact: true })
     ).toHaveCount(0);
@@ -424,7 +427,10 @@ requirement(
     );
     await page.reload();
     await expect(page.getByRole('button', { name: 'Create track', exact: true })).toBeDisabled();
-    await expect(page.getByText('Reading the movie’s length…')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create track', exact: true })).toHaveAttribute(
+      'title',
+      'Reading the movie’s length…'
+    );
     await page.route('**/OpenLightFX/Studio/Items/m1/MediaInfo', (route) =>
       route.fulfill({ json: { runtimeMs: 6000 } })
     );

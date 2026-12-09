@@ -111,7 +111,7 @@ requirement(
     await editTitle(page, 'Retry snapshot');
     backend.failNextWrite('project', { status: 500, message: 'Sidecar disk full' });
     await save(page);
-    await expect(page.getByRole('status', { name: 'Editor feedback' })).toHaveText(
+    await expect(page.getByRole('status', { name: 'Studio feedback' })).toHaveText(
       'Partially saved'
     );
     await expect(page.getByRole('alert')).toContainText('Sidecar disk full');
@@ -134,7 +134,7 @@ requirement(
     const projectsBeforeFailure = backend.projects.length;
     backend.failNextWrite('track', { status: 500, message: 'Track disk full' });
     await save(page);
-    await expect(page.getByRole('status', { name: 'Editor feedback' })).toHaveText('Save failed');
+    await expect(page.getByRole('status', { name: 'Studio feedback' })).toHaveText('Save failed');
     expect(backend.writeAttempts.at(-1)).toMatchObject({ resource: 'track', outcome: 'failed' });
     expect(backend.projects).toHaveLength(projectsBeforeFailure);
     await expect(page.locator('.save-state')).toHaveText('Unsaved changes');

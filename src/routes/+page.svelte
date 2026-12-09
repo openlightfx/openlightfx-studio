@@ -6,16 +6,27 @@
   import MovieSelectionScreen from '$lib/components/MovieSelectionScreen.svelte';
   import RoomsScreen from '$lib/components/rooms/RoomsScreen.svelte';
   import { loadBulbs, loadRooms } from '$lib/api/rooms';
+  import { syncNotice } from '$lib/stores/notify.svelte';
   import { StudioSession } from '$lib/studio/session.svelte';
   import { dispatchEditorCommand } from '$lib/studio/editor-commands';
 
   const session = new StudioSession();
   let hashRoute = $state('');
   let bootedEditorRoute = '';
-  let localDev = $state(false);
+
+  // Every message goes to the one app-wide notification region.
+  syncNotice('route-not-found', () =>
+    hashRoute && !/^#\/(bulbs|rooms|library|movie\/|edit\/)/.test(hashRoute)
+      ? {
+          message: 'That Studio page could not be found.',
+          kind: 'error',
+          dismissible: false,
+          actions: [{ label: 'Open the Library', href: '#/library' }],
+        }
+      : null
+  );
 
   onMount(() => {
-    localDev = !/\/OpenLightFX\/studio\//i.test(location.pathname);
     const syncSavedRoute = () => {
       hashRoute = location.hash;
       bootedEditorRoute = hashRoute;
@@ -105,13 +116,8 @@
   }}
 />
 
-{#if localDev}<aside class="dev-notice" aria-label="Local development">
-    Local dev — connect to Emby to load movies and preview lights. Local video files are not
-    supported.
-  </aside>{/if}
-
 {#if !hashRoute}
-  <div class="route-loading" role="status">Loading OpenLightFX Studio…</div>
+  <div class="route-loading" aria-busy="true"></div>
 {:else if hashRoute.startsWith('#/bulbs')}
   <BulbsScreen />
 {:else if hashRoute.startsWith('#/rooms')}
@@ -123,9 +129,7 @@
 {:else if hashRoute.startsWith('#/edit/')}
   <EditorScreen {session} bindVideo={(node) => session.bindVideo(node)} />
 {:else}
-  <div class="route-loading" role="alert">
-    That Studio page could not be found. <a href="#/library">Open the Library</a>
-  </div>
+  <div class="route-loading"></div>
 {/if}
 
 <style>
@@ -133,17 +137,6 @@
   :global(body) {
     min-height: 100%;
     margin: 0;
-  }
-  .dev-notice {
-    position: fixed;
-    right: 8px;
-    bottom: 0;
-    z-index: 10;
-    padding: 4px 8px;
-    color: var(--text-muted);
-    background: var(--header-bg);
-    font-size: 11px;
-    pointer-events: none;
   }
   .route-loading {
     min-height: 100vh;

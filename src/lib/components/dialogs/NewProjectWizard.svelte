@@ -98,7 +98,6 @@
       }
     }
 
-    toastStore.success(`Project "${projectName.trim()}" created`);
     uiStore.closeModal();
     resetState();
   }

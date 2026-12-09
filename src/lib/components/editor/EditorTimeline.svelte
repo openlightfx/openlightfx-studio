@@ -350,10 +350,9 @@
             },
       });
       session.updateEdit(applyKeyframeMovePlan(gesture.track, move));
-      session.status =
-        move.status === 'blocked' || move.status === 'no-op'
-          ? move.reason || 'Move blocked'
-          : `${snapped ? `Snap ${format(snapped.timeMs)} · ` : ''}Move ${move.deltaMs! >= 0 ? '+' : ''}${move.deltaMs} ms${move.status === 'clamped' ? ' · clamped at a valid boundary' : ''}`;
+      // Live drag readouts (offset, snap, clamp) are visible on the timeline itself; only a
+      // blocked move, which looks like nothing happened, earns a notice.
+      if (move.status === 'blocked') session.status = move.reason || 'Move blocked';
     } else {
       const point = lanePoint(gesture.lastX, gesture.lastY);
       marqueeRect = { x0: gesture.x0, y0: gesture.y0, x1: point.x, y1: point.y };
@@ -456,7 +455,6 @@
     pan = null;
     rulerScrubId = null;
     if (markerDrag) {
-      if (markerDrag.started) session.status = 'Gesture cancelled';
       markerDrag = null;
       markerDragPreview = null;
     }
@@ -472,7 +470,6 @@
     if (gesture) {
       if (gesture.started && gesture.keyframeId) session.cancelEdit();
       session.restoreSelection(gesture.initial, gesture.activeChannelId);
-      session.status = 'Gesture cancelled';
     }
     session.cancelPendingPointerSelection();
     for (const [pointerId, target] of pointerTargets) {
@@ -525,7 +522,6 @@
         key.id === gesture.key.id ? { ...key, transitionMs: gesture.key.timestampMs - start } : key
       ),
     });
-    session.status = `Incoming fade ${gesture.key.timestampMs - start} ms · arrival ${format(gesture.key.timestampMs)}`;
   }
 
   function beginMarkerDrag(event: PointerEvent, handle: SceneHandle) {
@@ -599,7 +595,6 @@
     );
     drag.timeMs = timeMs;
     markerDragPreview = { key: drag.handle.key, timeMs };
-    session.status = `${snapped ? `Snap ${format(snapped.timeMs)} · ` : ''}Scene marker ${format(timeMs)}`;
   }
   function finishMarkerDrag(event: PointerEvent) {
     const drag = markerDrag;

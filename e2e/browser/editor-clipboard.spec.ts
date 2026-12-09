@@ -67,7 +67,7 @@ test('ED2-020 @browser multi-lane copy paste cut duplicate are atomic and preser
   const duplicated = await editor.exportTrack();
   // Right's 8000 ms destination is occupied: the whole passage is rejected.
   expect(duplicated).toEqual(recut);
-  await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText(
+  await expect(page.getByRole('status', { name: 'Studio feedback' })).toContainText(
     'Nothing was pasted'
   );
   expect(backend.writeAttempts).toHaveLength(0);
@@ -143,7 +143,7 @@ test('ED2-020 @browser tab clipboard survives track changes and rejects missing 
   await expect(page.getByLabel('Track title', { exact: true })).toHaveValue('Stereo destination');
   await goTo(page, '00:04.000');
   await clipboardAction(page, 'Paste');
-  await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText(
+  await expect(page.getByRole('status', { name: 'Studio feedback' })).toContainText(
     'does not have every copied lighting position'
   );
   expect((await editor.exportTrack()).keyframes).toEqual([]);

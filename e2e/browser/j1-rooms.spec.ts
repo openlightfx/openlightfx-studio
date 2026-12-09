@@ -146,7 +146,7 @@ requirement(
     await page.getByLabel('Screen (the Emby app in this room)').selectOption('screen-1');
     await page.getByRole('button', { name: 'Save room' }).click();
     await expect(page.getByRole('button', { name: /Cinema/ })).toBeVisible();
-    await expect(page.getByText('Room saved.')).toBeVisible();
+    await expect(page.getByText('Unsaved changes')).toHaveCount(0);
   }
 );
 
@@ -175,7 +175,7 @@ requirement(
       'Center lamp'
     );
     await page.getByRole('button', { name: 'Save room' }).click();
-    await expect(page.getByText('Room saved.')).toBeVisible();
+    await expect(page.getByText('Unsaved changes')).toHaveCount(0);
   }
 );
 
@@ -212,7 +212,7 @@ requirement(
     await chip.getByLabel('Follows').selectOption('ambient');
     await expect(chip).toContainText('→ Ambient');
     await page.getByRole('button', { name: 'Save room' }).click();
-    await expect(page.getByText('Room saved.')).toBeVisible();
+    await expect(page.getByText('Unsaved changes')).toHaveCount(0);
     expect(savedBulbs).toContainEqual({ id: 'bulb-left', position: 'left', follows: 'ambient' });
   }
 );

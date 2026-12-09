@@ -225,7 +225,7 @@ test('an undismissed scene detection notification becomes a normal notice when f
   await expect(page.getByRole('status', { name: 'Scene detection progress' })).toBeVisible();
   finished = true;
   await expect(page.getByRole('status', { name: 'Scene detection progress' })).toHaveCount(0);
-  await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText(
+  await expect(page.getByRole('status', { name: 'Studio feedback' })).toContainText(
     'Scene detection finished'
   );
 });

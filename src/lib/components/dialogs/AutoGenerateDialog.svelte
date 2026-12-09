@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { announce } from '$lib/stores/notify.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Button from '$lib/components/shared/Button.svelte';
   import { fetchFrame } from '$lib/api/client';
@@ -39,6 +40,8 @@
   let lightningIds = $state<string[]>([]);
   let sirenIds = $state<string[]>([]);
   let prefillLoaded = '';
+  announce(() => error);
+  announce(() => imageError);
 
   const PREFILL_KEY = 'openlightfx.prefill-effects.v1';
 
@@ -268,7 +271,6 @@
         Each scene is filled with its dominant color as the scene finishes. Scene transitions are
         marked on the timeline.
       </p>
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
     </div>
   {:else}
     <div class="setup">
@@ -330,8 +332,6 @@
               </span>
             {/if}
           {/each}
-        {:else}
-          <span class="frame-message">{imageError || 'Loading a frame from the movie…'}</span>
         {/if}
       </button>
       <p class="hint">
@@ -394,7 +394,6 @@
           </div>
         </div>
       </fieldset>
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
     </div>
   {/if}
   {#snippet footer()}
@@ -465,14 +464,6 @@
     object-fit: fill;
     pointer-events: none;
     user-select: none;
-  }
-  .frame-message {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    padding: 16px;
-    color: var(--text-muted);
   }
   .zone {
     position: absolute;
@@ -566,10 +557,6 @@
     justify-content: space-between;
     color: var(--text);
     font-variant-numeric: tabular-nums;
-  }
-  .error {
-    margin: 0;
-    color: var(--danger);
   }
   .footer-note {
     margin-right: auto;

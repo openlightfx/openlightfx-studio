@@ -937,7 +937,8 @@ export class StudioSession {
     };
   }
 
-  private commitSnapshot(snapshot: AuthoredSnapshot, message = ''): void {
+  /** `_label` names the authored action for history only; a successful edit never shows a notice. */
+  private commitSnapshot(snapshot: AuthoredSnapshot, _label = ''): void {
     if (!snapshot.track) return;
     const next = {
       ...snapshot,
@@ -950,7 +951,6 @@ export class StudioSession {
     this.canRedo = this.history.canRedo;
     this.updateDirty();
     this.order = next.track.channels.map((channel) => channel.id).join(',');
-    if (message) this.status = message;
     this.syncPropertyFields();
     void this.persist(true);
   }
@@ -1021,8 +1021,7 @@ export class StudioSession {
       (markers) => [
         ...markers,
         { id: `pending-${timeMs}`, timeMs, label: 'Scene marker', kind: 'manual' as const },
-      ],
-      `Scene marker added at ${formatElapsedTime(timeMs)}`
+      ]
     ).then((ok) => {
       if (!ok) return;
       const added = this.sceneMarkers.find(
@@ -1050,10 +1049,7 @@ export class StudioSession {
       return false;
     void this.editSceneMarkers(
       (itemId) => updateSceneMarker(itemId, id, patch),
-      (markers) => markers.map((marker) => (marker.id === id ? { ...marker, ...patch } : marker)),
-      patch.timeMs != null
-        ? `Scene marker moved to ${formatElapsedTime(patch.timeMs)}`
-        : 'Scene marker renamed'
+      (markers) => markers.map((marker) => (marker.id === id ? { ...marker, ...patch } : marker))
     );
     return true;
   }
@@ -1061,8 +1057,7 @@ export class StudioSession {
   deleteMarker(id: string): void {
     void this.editSceneMarkers(
       (itemId) => deleteSceneMarker(itemId, id),
-      (markers) => markers.filter((marker) => marker.id !== id),
-      'Scene marker deleted'
+      (markers) => markers.filter((marker) => marker.id !== id)
     ).then((ok) => {
       if (ok && this.selectedMarkerId === id) this.selectedMarkerId = null;
     });
@@ -1074,8 +1069,7 @@ export class StudioSession {
    */
   private async editSceneMarkers(
     request: (itemId: string) => Promise<SceneCuts>,
-    optimistic: (markers: SceneMarker[]) => SceneMarker[],
-    done: string
+    optimistic: (markers: SceneMarker[]) => SceneMarker[]
   ): Promise<boolean> {
     const itemId = this.item?.itemId;
     if (!itemId) {
@@ -1096,7 +1090,6 @@ export class StudioSession {
       const updated = await request(itemId);
       if (this.item?.itemId !== itemId) return false;
       this.rememberSceneCuts(itemId, updated);
-      this.status = done;
       return true;
     } catch (error) {
       if (this.item?.itemId === itemId) this.sceneCuts = previous;
@@ -1341,7 +1334,6 @@ export class StudioSession {
     this.canUndo = this.history.canUndo;
     this.canRedo = this.history.canRedo;
     this.updateDirty();
-    this.status = 'Undone';
     void this.persist(this.dirty);
   }
 
@@ -1351,7 +1343,6 @@ export class StudioSession {
     this.canUndo = this.history.canUndo;
     this.canRedo = this.history.canRedo;
     this.updateDirty();
-    this.status = 'Redone';
     void this.persist(this.dirty);
   }
 
@@ -1779,7 +1770,6 @@ export class StudioSession {
         anchorId: existing.id,
         primaryId: existing.id,
       });
-      this.status = 'Selected the keyframe at the playhead';
       return;
     }
     if (!canInsert(own, time, this.spacingLimit())) {
@@ -1939,10 +1929,8 @@ export class StudioSession {
         anchorId: hit.kf.id,
         primaryId: hit.kf.id,
       });
-      this.status = '1 selected';
     } else {
       this.setSelectionState(emptyEditorSelection());
-      this.status = '0 selected';
     }
     this.syncPropertyFields();
     this.syncHistoryContext();
@@ -1969,7 +1957,6 @@ export class StudioSession {
       this.pxPerMs
     );
     this.restoreSelection(selectEditorMarquee(initial, this.track.keyframes, hits, mode));
-    this.status = `${this.selection.length} selected`;
   }
 
   get clipboardAvailable(): boolean {
@@ -1983,7 +1970,6 @@ export class StudioSession {
       return;
     }
     lightingClipboard = payload;
-    this.status = `${payload.keyframes.length} keyframes copied`;
   }
 
   cutSelection(): void {
@@ -1994,7 +1980,6 @@ export class StudioSession {
     }
     lightingClipboard = payload;
     this.deleteSelection();
-    this.status = `${payload.keyframes.length} keyframes cut`;
   }
 
   pasteSelection(): void {
@@ -2510,7 +2495,6 @@ export class StudioSession {
       const measured = timestamp == null ? NaN : Number(timestamp);
       this.frameTimeMs = Number.isFinite(measured) && measured >= 0 ? measured : null;
       this.frameUrl = URL.createObjectURL(blob);
-      this.status = 'Click the frame to pick a color';
     } catch {
       if (request === this.frameRequest) this.alert = 'The frame could not be sampled. Try again.';
     } finally {
@@ -2535,7 +2519,6 @@ export class StudioSession {
     this.syncHistoryContext();
     this.applyColor(color);
     this.cancelEyedrop();
-    this.status = 'Picked color from movie';
   }
 
   async importFile(file: File): Promise<void> {
@@ -2807,7 +2790,6 @@ export class StudioSession {
       this.sidecarLoadError = '';
       this.sidecarReady = true;
       this.alert = '';
-      this.status = 'Project loaded';
       this.updateDirty();
       await this.persist(this.dirty);
     } catch (error) {

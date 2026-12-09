@@ -22,7 +22,7 @@ test('editor preview, navigation, time, and the inspector say what they edit', a
   await expect(page.getByLabel('Preview room')).toBeVisible();
   const lights = page.getByRole('switch', { name: 'Lights', exact: true });
   await expect(lights).toBeEnabled();
-  await expect(lights.locator('small')).toHaveText('real bulbs');
+  await expect(lights.locator('small')).toHaveText('');
   await expect(lights).toHaveAttribute('title', /real bulbs/i);
   await expect(page.getByRole('switch', { name: 'Room screen' })).toHaveAttribute('title', /TV/);
   await expect(page.locator('.transport time')).toHaveText(

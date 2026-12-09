@@ -153,7 +153,6 @@
           if (hit.type !== 'keyframe' || !hit.keyframeId) return;
           const count = projectStore.copyKeyframeToAllChannels(hit.keyframeId);
           if (count > 0) {
-            toastStore.success(`Copied keyframe to ${count} channel${count !== 1 ? 's' : ''}`);
           }
         },
       },

@@ -64,7 +64,7 @@ test('LAB-FIVE 5.0: left green at 1.340s, right red at 2.330s in actual Emby Web
     await row.getByRole('button', { name, exact: true }).last().click();
   }
   await page.getByRole('button', { name: 'Save room', exact: true }).click();
-  await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   const items = await (await request.get(`${base}/OpenLightFX/Studio/Items`, { headers })).json();
   const movie = (Array.isArray(items) ? items : items.Items).find((item: { name: string }) =>
     /clip-a/i.test(item.name)

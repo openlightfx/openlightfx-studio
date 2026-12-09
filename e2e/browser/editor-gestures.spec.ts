@@ -139,9 +139,8 @@ test('ED2-016 @browser a live group draft preserves offsets, commits once, clamp
   await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:02.000');
   await expect(page.getByLabel('Selected time span')).toHaveText('00:00:02.000 – 00:00:03.000');
   await expect(page.getByRole('heading', { name: '2 selected keyframes' })).toBeVisible();
-  await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText(
-    'Move +1000 ms'
-  );
+  // Live drag offsets are visible on the timeline; no notice is shown while dragging.
+  await expect(page.getByRole('status', { name: 'Studio feedback' })).toHaveCount(0);
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   const draftMark = (await page.locator('.diamond').boundingBox())!;
   expect(
@@ -173,7 +172,6 @@ test('ED2-016 @browser a live group draft preserves offsets, commits once, clamp
   await page.mouse.down();
   await page.mouse.move(start.x + 10000 * start.scale, start.y, { steps: 3 });
   await expect(page.getByRole('button', { name: 'Left keyframe at 00:00:05.792' })).toBeVisible();
-  await expect(page.getByRole('status', { name: 'Editor feedback' })).toContainText('clamped');
   await page.keyboard.press('Escape');
   await page.mouse.up();
   expect(await editor.exportTrack()).toEqual(before);

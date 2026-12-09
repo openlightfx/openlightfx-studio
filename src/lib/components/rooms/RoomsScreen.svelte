@@ -1,6 +1,8 @@
 <script lang="ts">
   import StudioHeader from '$lib/components/layout/StudioHeader.svelte';
   import { onMount } from 'svelte';
+  import { notifications } from '$lib/stores/notifications.svelte';
+  import { syncNotice } from '$lib/stores/notify.svelte';
   import {
     deleteRoom,
     loadBulbs,
@@ -99,6 +101,22 @@
       error = (e as Error).message;
     }
   }
+  // Every message goes to the one app-wide notification region. `notice` only tracks whether the
+  // room has unsaved changes.
+  syncNotice('rooms-admin', () =>
+    setup && !setup.isAdmin ? { message: 'Room changes require an Emby administrator.' } : null
+  );
+  syncNotice('rooms-error', () =>
+    error
+      ? {
+          message: error,
+          kind: 'error',
+          onclose: () => (error = ''),
+          actions: connectionFailed ? [{ label: 'Retry', onclick: () => void refresh() }] : [],
+        }
+      : null
+  );
+
   function openRoom(room: Room) {
     if (notice === 'Unsaved changes') {
       pendingNewRoom = false;
@@ -153,12 +171,14 @@
       return;
     }
     if (!bulb.isNamed) {
-      notice = 'Name this bulb on the Bulbs page before placing it in a room.';
+      notifications.notify('Name this bulb on the Bulbs page before placing it in a room.', {
+        kind: 'warning',
+      });
       return;
     }
     if (bulb.roomId && bulb.roomId !== selected) {
       const roomName = rooms.find((room) => room.id === bulb.roomId)?.name ?? 'another room';
-      notice = `This bulb is already assigned to ${roomName}.`;
+      notifications.notify(`This bulb is already assigned to ${roomName}.`, { kind: 'warning' });
       return;
     }
     placed = [...placed.filter((x) => x.id !== id), { id, position: pos, follows: null }];
@@ -212,7 +232,7 @@
   }
   async function save() {
     error = '';
-    notice = 'Saving…';
+    notice = 'Saving…'; // Internal state: lets openRoom select the saved room without prompting.
     try {
       const device = devices.find((d) => d.deviceId === screenId);
       if (!device) throw new Error('Choose a screen for this room.');
@@ -253,9 +273,6 @@
   <StudioHeader current="rooms" />
   <aside class="room-list">
     <h2>Your rooms</h2>
-    {#if setup && !setup.isAdmin}<p role="status">
-        Room changes require an Emby administrator.
-      </p>{/if}
     {#if rooms.length === 0}<p>No rooms yet.</p>{/if}{#each rooms as room (room.id)}<button
         class:chosen={selected === room.id}
         onclick={() => openRoom(room)}
@@ -311,15 +328,6 @@
           </p>{/if}
         <a href="#/library">Write a track without lights</a>
       </div>{/if}
-    {#if error}<p class="error" role="alert">
-        {error}{#if connectionFailed}<button onclick={() => void refresh()}>Retry</button>{/if}
-      </p>{/if}
-    {#if placed.length === 0}<p class="notice" role="status">
-        No bulbs placed yet. Tracks will not light this room until you add bulbs.
-        {#if bulbs.filter((bulb) => bulb.isNamed).length === 0}<a href="#/bulbs"
-            >Find and name bulbs</a
-          >{/if}
-      </p>{/if}
     <div class="topfields">
       <label
         >Room name<input
@@ -480,7 +488,7 @@
     <footer>
       <button class="danger" disabled={!current || setup?.isAdmin !== true} onclick={removeRoom}
         >Delete room</button
-      ><span>{notice}</span><button
+      ><span>{notice === 'Unsaved changes' ? notice : ''}</span><button
         class="primary"
         disabled={!validName || !screenId || setup?.isAdmin !== true}
         onclick={save}>Save room</button
@@ -811,16 +819,6 @@
   }
   footer span {
     flex: 1;
-    color: var(--text-muted);
-  }
-  .error {
-    color: var(--danger);
-    background: var(--danger-soft);
-    border: 1px solid var(--danger);
-    border-radius: 6px;
-    padding: 8px;
-  }
-  .notice {
     color: var(--text-muted);
   }
   @media (max-width: 1200px) {

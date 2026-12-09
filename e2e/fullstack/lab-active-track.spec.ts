@@ -80,7 +80,6 @@ test('LAB- active track and None control actual Emby playback', async ({ page, r
   const selector = page.getByLabel('Active Track');
   await expect(selector).toBeEnabled();
   await selector.selectOption('none');
-  await expect(page.getByRole('status')).toContainText('Lighting is off for this movie.');
   await page.reload();
   await expect(selector).toHaveValue('none');
   const embyLink = page.getByRole('link', { name: 'Go To Emby' });
@@ -139,7 +138,6 @@ test('LAB- active track and None control actual Emby playback', async ({ page, r
   ).toBeTruthy();
 
   await selector.selectOption(`track:${trackId}`);
-  await expect(page.getByRole('status')).toContainText('Active track saved.');
   await page.reload();
   await expect(selector).toHaveValue(`track:${trackId}`);
   const forbidden = await request.post(

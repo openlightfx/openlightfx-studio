@@ -458,7 +458,7 @@ requirement(
         page.getByRole('region', { name: 'Surround right bulb position' })
       ).toContainText('Left');
       await page.getByRole('button', { name: 'Save room' }).click();
-      await expect(page.getByText('Room saved.')).toBeVisible();
+      await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
       const updated = (await getRooms()).find((room) => room.id === original.id)!;
       expect(updated.bulbs.find((bulb) => bulb.id === 'left')?.position).toBe('surround-right');
 
@@ -468,7 +468,7 @@ requirement(
         .getByRole('button', { name: 'Take out of room' })
         .click();
       await page.getByRole('button', { name: 'Save room' }).click();
-      await expect(page.getByText('Room saved.')).toBeVisible();
+      await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
       const bulbs = await (
         await request.get(`${emby()}/OpenLightFX/Studio/Bulbs`, { headers: headers() })
       ).json();
@@ -570,8 +570,9 @@ requirement(
       );
       expect(deleted.ok()).toBeTruthy();
       await page.goto(`${emby()}/emby/OpenLightFX/studio/?api_key=${token()}#/library`);
-      await expect(page.locator('.no-room')).toBeVisible();
-      await page.getByRole('link', { name: 'Set up a room' }).click();
+      const notices = page.getByRole('region', { name: 'Notifications' });
+      await expect(notices.getByRole('link', { name: 'Set up a room' })).toBeVisible();
+      await notices.getByRole('link', { name: 'Set up a room' }).click();
       await expect(page).toHaveURL(/#\/rooms$/);
     } finally {
       const restored = await request.post(`${emby()}/OpenLightFX/Studio/Rooms`, {
@@ -1402,7 +1403,7 @@ requirement(
       })
     ).json();
     const room = rooms.find((candidate: { name: string }) => candidate.name === 'Fullstack Room');
-    await expect(page.getByRole('status')).toContainText(
+    await expect(page.getByRole('status', { name: 'Studio feedback' })).toContainText(
       `Plays in Emby. Start clip-b on ${room.screen.deviceName}`
     );
     const selected = await (

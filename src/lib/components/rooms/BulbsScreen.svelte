@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { notifications } from '$lib/stores/notifications.svelte';
+  import { syncNotice } from '$lib/stores/notify.svelte';
   import StudioHeader from '$lib/components/layout/StudioHeader.svelte';
   import StudioIcon from '$lib/components/shared/StudioIcon.svelte';
   import {
@@ -21,9 +23,7 @@
   let drafts = $state<Record<string, string>>({});
   let busy = $state(false);
   let identifying = $state('');
-  let failure = $state<{ id: string; message: string } | null>(null);
   let error = $state('');
-  let notice = $state('');
   let loading = $state(true);
   let retryDiscovery = $state(false);
   let controller: AbortController | null = null;
@@ -39,6 +39,26 @@
       window.removeEventListener('hashchange', changed);
     };
   });
+
+  // Every message goes to the one app-wide notification region.
+  syncNotice('bulbs-admin', () =>
+    setup && !setup.isAdmin
+      ? { message: 'Only an Emby administrator can discover, name, or identify bulbs.' }
+      : null
+  );
+  syncNotice('bulbs-error', () =>
+    error
+      ? {
+          message: error,
+          kind: 'error',
+          actions: [
+            retryDiscovery
+              ? { label: 'Try again', onclick: () => void discover() }
+              : { label: 'Retry', onclick: () => void refresh() },
+          ],
+        }
+      : null
+  );
 
   async function refresh() {
     loading = true;
@@ -59,16 +79,15 @@
     busy = true;
     retryDiscovery = false;
     error = '';
-    notice = 'Searching your network for bulbs…';
     try {
       const result = await discoverBulbs(controller.signal);
       if (controller.signal.aborted) return;
       [bulbs, rooms] = await Promise.all([loadBulbs(), loadRooms()]);
       drafts = Object.fromEntries(bulbs.map((bulb) => [bulb.id, bulb.name ?? '']));
-      notice =
-        result.foundCount === 0
-          ? ''
-          : `Found ${result.foundCount} bulb${result.foundCount === 1 ? '' : 's'}.`;
+      if (result.foundCount > 0)
+        notifications.notify(
+          `Found ${result.foundCount} bulb${result.foundCount === 1 ? '' : 's'}.`
+        );
       if (result.foundCount === 0) {
         error = 'No bulbs answered. Check that they are powered and on the same network as Emby.';
         retryDiscovery = true;
@@ -90,20 +109,16 @@
     controller?.abort();
     controller = null;
     busy = false;
-    notice = 'Discovery cancelled. Your saved bulb inventory has been kept.';
   }
 
   async function identify(bulb: RoomBulb) {
     identifying = bulb.id;
-    failure = null;
     try {
       await identifyBulb(bulb.id);
-      notice = `${displayName(bulb)} finished identifying.`;
     } catch {
-      failure = {
-        id: bulb.id,
-        message: `Didn't answer${bulb.ipAddress ? ` at ${bulb.ipAddress}` : ''}`,
-      };
+      notifications.error(
+        `${displayName(bulb)} didn't answer${bulb.ipAddress ? ` at ${bulb.ipAddress}` : ''}`
+      );
     } finally {
       setTimeout(() => {
         if (identifying === bulb.id) identifying = '';
@@ -119,7 +134,6 @@
       await renameBulb(bulb.id, name);
       bulbs = await loadBulbs();
       drafts = Object.fromEntries(bulbs.map((item) => [item.id, item.name ?? '']));
-      notice = `${name} saved. It can now be placed in a room.`;
     } catch (e) {
       error = (e as Error).message;
     }
@@ -133,7 +147,6 @@
       await forgetBulb(bulb.id);
       bulbs = await loadBulbs();
       drafts = Object.fromEntries(bulbs.map((item) => [item.id, item.name ?? '']));
-      notice = 'Bulb forgotten.';
     } catch (e) {
       error = (e as Error).message;
     }
@@ -151,26 +164,13 @@
     <section class="intro page-intro">
       <p class="eyebrow">ENUMERATE YOUR BULBS</p>
       <h1>{bulbs.length === 0 ? 'Set up your bulbs' : 'Your bulbs'}</h1>
-      <p>
-        Find each light, identify which one it is, and give it a name you will recognize later.
-      </p>
+      <p>Find each light, identify which one it is, and give it a name you will recognize later.</p>
       {#if rooms.length === 0 && bulbs.length === 0}
         <p class="first-run">
           This is the first step. You can skip setup and write a track without lights.
         </p>
       {/if}
     </section>
-
-    {#if setup && !setup.isAdmin}
-      <p class="notice" role="status">
-        Only an Emby administrator can discover, name, or identify bulbs.
-      </p>
-    {/if}
-    {#if error}<p class="error" role="alert">
-        {error}{#if retryDiscovery}<button onclick={() => void discover()}>Try again</button
-          >{:else}<button onclick={() => void refresh()}>Retry</button>{/if}
-      </p>{/if}
-    {#if notice}<p class="notice" role="status">{notice}</p>{/if}
 
     <section class="inventory" aria-label="Bulb inventory">
       <div class="toolbar">
@@ -190,7 +190,7 @@
       </div>
       {#if busy}<progress aria-label="Finding bulbs"></progress>{/if}
       {#if loading}
-        <p role="status">Loading bulbs…</p>
+        <div aria-busy="true"></div>
       {:else if bulbs.length === 0}
         <div class="empty">
           <span class="empty-icon"><StudioIcon name="bulb" size={28} /></span>
@@ -213,12 +213,8 @@
                     ? ` · Last seen ${new Date(bulb.lastSeenAt).toLocaleString()}`
                     : ''}</small
                 >
-                {#if bulb.roomId}<small class="assigned"
-                    >In {rooms.find((room) => room.id === bulb.roomId)?.name ?? 'a room'} · remove it
-                    from that room before forgetting it.</small
-                  >{/if}
-                {#if failure?.id === bulb.id}<small class="error-text" role="status"
-                    >{failure.message}</small
+                {#if bulb.roomId}<small
+                    >In {rooms.find((room) => room.id === bulb.roomId)?.name ?? 'a room'}</small
                   >{/if}
               </div>
               <div class="name-editor">
@@ -251,6 +247,9 @@
                 <button
                   class="danger"
                   disabled={!!bulb.roomId || setup?.isAdmin !== true}
+                  title={bulb.roomId
+                    ? `In ${rooms.find((room) => room.id === bulb.roomId)?.name ?? 'a room'}. Remove it from that room before forgetting it.`
+                    : undefined}
                   onclick={() => void forget(bulb)}>Forget</button
                 >
               </div>
@@ -343,9 +342,6 @@
   small {
     color: var(--text-muted);
   }
-  .assigned {
-    margin-top: 4px;
-  }
   .name-editor {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -362,17 +358,6 @@
     padding: var(--space-12) var(--space-6);
     border-top: 1px solid var(--border);
     color: var(--text-muted);
-  }
-  .error {
-    padding: var(--space-4);
-    background: var(--danger-soft);
-    border-radius: var(--radius);
-  }
-  .error button {
-    margin-left: 10px;
-  }
-  .error-text {
-    color: var(--danger);
   }
   progress {
     width: 100%;

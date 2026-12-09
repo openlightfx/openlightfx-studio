@@ -1,6 +1,8 @@
 <script lang="ts">
   import StudioIcon from '$lib/components/shared/StudioIcon.svelte';
   import { onMount, untrack } from 'svelte';
+  import { notifications, looksLikeError } from '$lib/stores/notifications.svelte';
+  import { announce, syncNotice } from '$lib/stores/notify.svelte';
   import { effectActiveAt, samplePreviewChannel } from '$lib/domain';
   import PluginFramePicker from './PluginFramePicker.svelte';
   import EditorInspector from './editor/EditorInspector.svelte';
@@ -62,8 +64,6 @@
   let roomsLoaded = $state(false);
   let canManage = $state(false);
   let previewState = $state<PreviewState>('off');
-  let previewError = $state('');
-  let watchError = $state('');
   let watching = $state(false);
   const watchDisabledReason = $derived(
     !roomsLoaded
@@ -92,25 +92,6 @@
           : !canManage
             ? 'Only an Emby administrator can preview on lights'
             : routingError || (!routing ? 'Loading room routing…' : '')
-  );
-  let previewStatusText = $derived(
-    previewState === 'on'
-      ? `Preview on in ${rooms.find((room) => room.id === selectedRoomId)?.name ?? 'selected room'}`
-      : previewState === 'starting'
-        ? `Preview starting in ${rooms.find((room) => room.id === selectedRoomId)?.name ?? 'selected room'}`
-        : previewState === 'stopping'
-          ? 'Stopping room preview…'
-          : previewState === 'owned'
-            ? 'Preview cancelled; Emby playback owns the lights'
-            : previewState === 'error'
-              ? 'Room preview error'
-              : !roomsLoaded
-                ? 'Loading preview status…'
-                : rooms.length === 0
-                  ? 'Preview unavailable: set up a room'
-                  : !canManage
-                    ? 'Preview unavailable: administrator access required'
-                    : `Preview off${selectedRoomId ? ` · ${rooms.find((room) => room.id === selectedRoomId)?.name ?? 'selected room'}` : ''}`
   );
   const screen = untrack(
     () =>
@@ -160,7 +141,7 @@
     // Reserve a window during the user gesture; browsers block opens after async saves.
     const popup = window.open('about:blank', '_blank');
     if (!popup) {
-      watchError = 'Allow pop-ups to open this movie in Emby.';
+      notifications.error('Allow pop-ups to open this movie in Emby.');
       return;
     }
     const itemId = session.item.itemId;
@@ -168,7 +149,6 @@
     const trackId = session.trackId;
     const screenName = rooms.find((room) => room.id === selectedRoomId)?.screen.deviceName;
     watching = true;
-    watchError = '';
     try {
       const neededSave = session.dirty;
       if (neededSave) await session.save();
@@ -185,7 +165,8 @@
         session.status = `Start ${itemName} ${screenName ? `on ${screenName}` : 'in Emby'}.`;
     } catch (error) {
       popup.close();
-      watchError = (error as Error).message || 'Could not prepare this movie in Emby.';
+      if ((error as Error).message !== session.alert)
+        notifications.error((error as Error).message || 'Could not prepare this movie in Emby.');
     } finally {
       watching = false;
     }
@@ -269,97 +250,17 @@
   const safetyFlags = $derived(session.safetyLabel());
   const selected = $derived(session.primaryKeyframe);
 
-  // Editor feedback (session.status) is shown as short-lived notifications, not inline text.
-  type EditorNotice = {
-    id: number;
-    message: string;
-    error: boolean;
-    at: number;
-    /** Progress notices stay until their work finishes (or the user dismisses them). */
-    key?: ProgressKey;
-    persistent?: boolean;
-  };
-  type ProgressKey = 'scenes' | 'proxy';
-  const PROGRESS_LABELS: Record<ProgressKey, string> = {
-    scenes: 'Scene detection progress',
-    proxy: 'Edit proxy progress',
-  };
+  // Every message goes to the one app-wide notification region (see notifications.svelte.ts).
   const SAVE_STATES = ['', 'Saved', 'Saving…', 'Unsaved changes'];
-  const NOTICE_MS = 4000;
-  const ERROR_NOTICE_MS = 8000;
-  // Rapid updates (drag readouts) refresh the newest notice instead of stacking.
-  const NOTICE_MERGE_MS = 1500;
-  let notices = $state<EditorNotice[]>([]);
-  let noticeSeq = 0;
-  const noticeTimers = new Map<number, ReturnType<typeof setTimeout>>();
-
-  // A progress notice the user dismissed stays hidden until that run ends.
-  const progressDismissed = new Set<ProgressKey>();
-
-  function dismissNotice(id: number) {
-    clearTimeout(noticeTimers.get(id));
-    noticeTimers.delete(id);
-    notices = notices.filter((notice) => notice.id !== id);
-  }
-  function closeNotice(notice: EditorNotice) {
-    if (notice.persistent && notice.key) progressDismissed.add(notice.key);
-    dismissNotice(notice.id);
-  }
-  /**
-   * Show or update a non-expiring notice while work runs. An empty message means the work ended:
-   * the notice becomes a normal expiring one when `doneMessage` is given, otherwise it goes away.
-   */
-  function setProgressNotice(key: ProgressKey, message: string, doneMessage = '') {
-    const existing = notices.find((notice) => notice.key === key && notice.persistent);
-    if (message) {
-      if (progressDismissed.has(key)) return;
-      if (!existing) {
-        notices = [
-          ...notices,
-          { id: ++noticeSeq, message, error: false, at: Date.now(), key, persistent: true },
-        ];
-      } else if (existing.message !== message) {
-        notices = notices.map((notice) => (notice === existing ? { ...notice, message } : notice));
-      }
-      return;
-    }
-    progressDismissed.delete(key);
-    if (!existing) return;
-    if (!doneMessage) {
-      dismissNotice(existing.id);
-      return;
-    }
-    const finished = { ...existing, message: doneMessage, persistent: false, at: Date.now() };
-    notices = notices.map((notice) => (notice === existing ? finished : notice));
-    scheduleNotice(finished);
-  }
-  function scheduleNotice(notice: EditorNotice) {
-    clearTimeout(noticeTimers.get(notice.id));
-    noticeTimers.set(
-      notice.id,
-      setTimeout(() => dismissNotice(notice.id), notice.error ? ERROR_NOTICE_MS : NOTICE_MS)
-    );
-  }
-  function pushNotice(message: string) {
-    const now = Date.now();
-    const error = /fail|error|could not|can't|cannot|unreachable/i.test(message);
-    const last = notices.findLast((notice) => !notice.persistent);
-    if (last && !last.error && !error && now - last.at < NOTICE_MERGE_MS) {
-      const updated = { ...last, message, at: now };
-      notices = notices.map((item) => (item === last ? updated : item));
-      scheduleNotice(updated);
-      return;
-    }
-    const notice: EditorNotice = { id: ++noticeSeq, message, error, at: now };
-    const transient = [...notices.filter((item) => !item.persistent), notice].slice(-3);
-    notices = [...notices.filter((item) => item.persistent), ...transient];
-    for (const id of noticeTimers.keys())
-      if (!notices.some((item) => item.id === id)) dismissNotice(id);
-    scheduleNotice(notice);
-  }
   $effect(() => {
     const message = session.status;
-    if (!SAVE_STATES.includes(message)) untrack(() => pushNotice(message));
+    if (!SAVE_STATES.includes(message))
+      untrack(() =>
+        notifications.notify(message, {
+          kind: looksLikeError(message) ? 'error' : 'info',
+          role: 'status',
+        })
+      );
   });
   const sceneProgressMessage = $derived(
     session.sceneCutBusy || session.sceneCuts?.status === 'running'
@@ -368,20 +269,164 @@
         }`
       : ''
   );
-  $effect(() => {
-    const message = sceneProgressMessage;
-    const done = session.sceneCuts?.status === 'ready' ? 'Scene detection finished' : '';
-    untrack(() => setProgressNotice('scenes', message, done));
-  });
-  $effect(() => {
-    const message = session.proxyBuildingMessage;
-    const done = session.media?.proxy.state === 'ready' ? 'Edit proxy ready' : '';
-    untrack(() => setProgressNotice('proxy', message, done));
-  });
-  $effect(() => () => {
-    for (const timer of noticeTimers.values()) clearTimeout(timer);
-    noticeTimers.clear();
-  });
+  syncNotice('scenes', () => ({
+    message: sceneProgressMessage,
+    label: 'Scene detection progress',
+    done: session.sceneCuts?.status === 'ready' ? 'Scene detection finished' : '',
+  }));
+  syncNotice('proxy', () => ({
+    message: session.proxyBuildingMessage,
+    label: 'Edit proxy progress',
+    done: session.media?.proxy.state === 'ready' ? 'Edit proxy ready' : '',
+  }));
+  announce(() => routingError);
+  announce(() => screen.error);
+  announce(() => session.sceneCutError);
+  syncNotice('no-room', () =>
+    roomsLoaded && roomCount === 0
+      ? {
+          message: 'Set up a room to preview on your lights.',
+          actions: [
+            {
+              label: 'Set up a room',
+              href: '#/rooms',
+              onclick: () =>
+                requestLeave(() => {
+                  location.hash = '#/rooms';
+                }),
+            },
+          ],
+        }
+      : null
+  );
+  syncNotice('video-error', () =>
+    session.videoError
+      ? {
+          message: session.videoError,
+          kind: 'error',
+          actions: [{ label: 'Retry', onclick: () => session.retryProxy() }],
+        }
+      : null
+  );
+  syncNotice('scene-cuts', () =>
+    session.sceneCuts?.status === 'none' || session.sceneCuts?.status === 'stale'
+      ? {
+          message:
+            session.sceneCuts.status === 'stale'
+              ? 'Scene cuts are out of date.'
+              : 'No scene cuts for this movie.',
+          actions:
+            !session.sceneCutDenied && !session.nonAdmin
+              ? [
+                  {
+                    label: 'Detect scenes',
+                    disabled: !session.canManage,
+                    title: session.canManage
+                      ? 'Detect scenes for this movie'
+                      : 'Admin is required to detect scenes',
+                    onclick: () => void session.detectSceneCuts(),
+                  },
+                ]
+              : [],
+        }
+      : null
+  );
+  syncNotice('photosensitivity', () =>
+    previewState === 'on' && session.photosensitivity
+      ? { message: session.photosensitivity, kind: 'warning', label: 'Photosensitivity' }
+      : null
+  );
+  syncNotice('sidecar-error', () =>
+    session.sidecarLoadError
+      ? {
+          message: `Project notes could not be loaded (${session.sidecarLoadError}). Saving is blocked to protect existing project data; track editing and export remain available.`,
+          kind: 'error',
+          label: 'Project sidecar unavailable',
+          actions: [
+            { label: 'Retry project load', onclick: () => void session.retryProjectSidecarLoad() },
+          ],
+        }
+      : null
+  );
+  syncNotice('recovery-unavailable', () =>
+    session.recoveryUnavailable
+      ? {
+          message:
+            'Local recovery unavailable. Your edits and exports still work, but this browser cannot save a recovery copy.',
+          kind: 'error',
+          label: 'Local recovery unavailable',
+          actions: [{ label: 'Retry', onclick: () => void session.retryLocalRecovery() }],
+        }
+      : null
+  );
+  syncNotice('crash-recovery', () =>
+    session.restored
+      ? {
+          message: session.restored,
+          label: 'Crash recovery',
+          onclose: () => (session.restored = ''),
+        }
+      : null
+  );
+  syncNotice('session-alert', () =>
+    session.alert
+      ? {
+          message: session.alert,
+          kind: 'error',
+          onclose: () => (session.alert = ''),
+          actions: session.saveConflict
+            ? [
+                {
+                  label: 'Reload',
+                  onclick: () => {
+                    if (window.confirm('Reload the server track and discard your unsaved changes?'))
+                      void session.reloadFromServer();
+                  },
+                },
+                { label: 'Save as new track', onclick: () => void session.saveAsNewTrack() },
+              ]
+            : [],
+        }
+      : null
+  );
+  syncNotice('import-warning', () =>
+    session.importWarning
+      ? {
+          message: "The imported track's duration differs from this movie.",
+          kind: 'warning',
+          actions: [{ label: 'Use movie duration', onclick: () => session.useMovieDuration() }],
+        }
+      : null
+  );
+  syncNotice('editor-loading', () =>
+    session.editorLoading
+      ? {
+          message:
+            session.sourceCopyProgress !== null
+              ? `Preparing movie for editing… Copying the source movie to the transcode temporary directory. The editor will open when the copy is complete. ${session.sourceCopyProgress}% complete`
+              : `Opening ${session.item?.name ?? 'movie'}…`,
+          label: 'Opening the editor',
+          progress: session.sourceCopyProgress ?? undefined,
+        }
+      : null
+  );
+  syncNotice('editor-load-error', () =>
+    !session.editorLoading && session.editorLoadError
+      ? {
+          message: `Could not open this track. ${session.editorLoadError}`,
+          kind: 'error',
+          dismissible: false,
+          actions: [
+            {
+              label: `Return to ${session.item?.name ?? 'the Library'}`,
+              href: session.item
+                ? `#/movie/${encodeURIComponent(session.item.itemId)}`
+                : '#/library',
+            },
+          ],
+        }
+      : null
+  );
   const selectedEffect = $derived(
     session.selection.length
       ? undefined
@@ -614,7 +659,6 @@
           routingError = '';
           if (previewState === 'error' && !previewDesiredOn) {
             previewState = 'off';
-            previewError = '';
           }
           try {
             sessionStorage.setItem('olfx-preview-room', roomId);
@@ -665,7 +709,7 @@
       })
       .catch((error: unknown) => {
         if (previewAlive) {
-          previewError = (error as Error).message || 'Rooms could not be loaded.';
+          notifications.error((error as Error).message || 'Rooms could not be loaded.');
           previewState = 'error';
         }
       })
@@ -718,7 +762,7 @@
     previewQueue = previewQueue.then(task).catch((error: unknown) => {
       if (!previewAlive) return;
       previewState = 'error';
-      previewError = (error as Error).message || 'Room preview failed.';
+      notifications.error((error as Error).message || 'Room preview failed.');
     });
     return previewQueue;
   }
@@ -744,7 +788,7 @@
           } catch (error) {
             if (previewAlive && generation === previewGeneration) {
               previewState = 'error';
-              previewError = (error as Error).message || 'Preview could not be stopped.';
+              notifications.error((error as Error).message || 'Preview could not be stopped.');
               previewDesiredOn = false;
               previewGeneration++;
             }
@@ -770,7 +814,6 @@
 
         if (generation === previewGeneration) {
           previewState = 'starting';
-          previewError = '';
         }
         try {
           await startRoomPreview(roomId, channels, previewTakeover);
@@ -786,7 +829,6 @@
           if (/playback_active/i.test(message)) {
             if (generation !== previewGeneration) continue;
             previewState = 'owned';
-            previewError = 'Emby playback currently owns the lights. Studio has not taken over.';
             if (
               previewAlive &&
               window.confirm(
@@ -803,7 +845,7 @@
             if (generation === previewGeneration) {
               previewDesiredOn = false;
               previewGeneration++;
-              previewError = 'Preview cancelled. Emby playback still owns the lights.';
+              notifications.error('Preview cancelled. Emby playback still owns the lights.');
             }
             return;
           }
@@ -814,7 +856,7 @@
           } catch (stopError) {
             if (previewAlive) {
               previewState = 'error';
-              previewError = (stopError as Error).message || 'Preview could not be stopped.';
+              notifications.error((stopError as Error).message || 'Preview could not be stopped.');
               previewDesiredOn = false;
               previewGeneration++;
             }
@@ -822,7 +864,7 @@
           }
           if (generation !== previewGeneration) continue;
           previewState = 'error';
-          previewError = message;
+          notifications.error(message);
           previewDesiredOn = false;
           previewGeneration++;
           return;
@@ -838,7 +880,6 @@
       previewDesiredSignature = '';
       previewGeneration++;
       previewState = 'stopping';
-      previewError = '';
       await reconcilePreview();
       return;
     }
@@ -849,7 +890,6 @@
     previewDesiredSignature = JSON.stringify({ roomId: selectedRoomId, channels: trackChannels() });
     previewGeneration++;
     previewState = 'starting';
-    previewError = '';
     await reconcilePreview();
   }
 
@@ -915,7 +955,7 @@
               previewDesiredOn = false;
               previewGeneration++;
               previewState = 'error';
-              previewError = 'Preview stopped because no frames were received.';
+              notifications.error('Preview stopped because no frames were received.');
               break;
             }
             lastPreviewFrame = frame.signature;
@@ -923,7 +963,7 @@
           } catch (error) {
             if (previewAlive && frame.generation === previewGeneration) {
               previewState = 'error';
-              previewError = previewFailure(error, frame.roomId);
+              notifications.error(previewFailure(error, frame.roomId));
               previewDesiredOn = false;
               previewGeneration++;
               try {
@@ -1139,34 +1179,8 @@
 <svelte:head
   ><title>{session.track?.metadata.title ?? 'Edit track'} · OpenLightFX Studio</title></svelte:head
 >
-{#if session.editorLoading}
-  <main class="route-status" role="status" aria-live="polite">
-    <strong
-      >{session.sourceCopyProgress !== null
-        ? 'Preparing movie for editing…'
-        : `Opening ${session.item?.name ?? 'movie'}…`}</strong
-    >
-    {#if session.sourceCopyProgress !== null}
-      <p>
-        Copying the source movie to the transcode temporary directory. The editor will open when the
-        copy is complete.
-      </p>
-      <progress max="100" value={session.sourceCopyProgress} aria-label="Movie copy progress">
-        {session.sourceCopyProgress}%
-      </progress>
-      <p>{session.sourceCopyProgress}% complete</p>
-    {:else}
-      <p>Loading the movie and track.</p>
-    {/if}
-  </main>
-{:else if session.editorLoadError}
-  <main class="route-status">
-    <h1>Could not open this track</h1>
-    <p role="alert">{session.editorLoadError}</p>
-    <a href={session.item ? `#/movie/${encodeURIComponent(session.item.itemId)}` : '#/library'}>
-      Return to {session.item?.name ?? 'the Library'}
-    </a>
-  </main>
+{#if session.editorLoading || session.editorLoadError}
+  <main class="route-status" aria-busy={session.editorLoading}></main>
 {/if}
 <div
   class="editor"
@@ -1408,9 +1422,6 @@
       title={watchDisabledReason || 'Save, activate, and open this movie in Emby'}
       onclick={() => void watchInEmby()}>{watching ? 'Preparing…' : 'Watch in Emby'}</button
     >
-    {#if watchError && watchError !== session.alert}<span class="editor-feedback" role="alert"
-        >{watchError}</span
-      >{/if}
     <div class="preview-bar" role="group" aria-label="Preview">
       <button
         class="overlay-toggle tool-toggle"
@@ -1447,7 +1458,6 @@
         role="switch"
         aria-label={previewDesiredOn ? 'Lights on' : 'Lights'}
         aria-checked={previewDesiredOn || previewState === 'on'}
-        aria-describedby="preview-status preview-switch-reason"
         disabled={!previewDesiredOn && Boolean(previewDisabledReason)}
         title={previewDesiredOn
           ? 'On. The real bulbs in this room are showing the track. Turn off to restore them.'
@@ -1456,26 +1466,14 @@
         onclick={() => void toggleLights()}
         ><span class="switch-track" aria-hidden="true"></span><span class="switch-copy"
           ><span>{previewDesiredOn ? 'Lights on' : 'Lights'}</span><small aria-hidden="true"
-            ></small
-          ></span
+          ></small></span
         ></button
       >
-      <span
-        id="preview-status"
-        class="preview-status"
-        role="status"
-        aria-live="polite"
-        title={previewStatusText}>{previewStatusText}</span
-      >
-      {#if previewDisabledReason && !previewDesiredOn}
-        <span id="preview-switch-reason" class="preview-reason">{previewDisabledReason}</span>
-      {:else}<span id="preview-switch-reason" class="sr-only"></span>{/if}
       <button
         class="lights-switch"
         role="switch"
         aria-label="Room screen"
         aria-checked={screen.connected}
-        aria-describedby="screen-status"
         disabled={screen.busy || (!screen.connected && Boolean(screenDisabledReason))}
         title={screen.connected
           ? 'On. This movie is playing on the room TV, and play, pause, and seeks stay linked. Turn off to pause the TV and stop bulb preview. This does not save the track.'
@@ -1488,13 +1486,6 @@
           ></span
         ></button
       >
-      <span
-        id="screen-status"
-        class="preview-status"
-        role="status"
-        aria-live="polite"
-        title={screen.status || screenDisabledReason}>{screen.status || screenDisabledReason}</span
-      >
     </div>
     <input
       bind:this={fileInput}
@@ -1504,34 +1495,13 @@
       onchange={(event) => handleFile((event.currentTarget as HTMLInputElement).files?.[0])}
     />
   </header>
-  {#if roomsLoaded && roomCount === 0}
-    <div class="no-room" role="status">
-      Set up a room to preview on your lights. <a
-        href="#/rooms"
-        onclick={(event) => {
-          event.preventDefault();
-          requestLeave(() => {
-            location.hash = '#/rooms';
-          });
-        }}>Set up a room</a
-      >
-    </div>
-  {/if}
   <main
     class="workspace"
     bind:this={workspaceElement}
     style={`--inspector-width:${inspectorWidth}px;--timeline-height:${timelineHeight}px`}
   >
     <section class="movie-column" aria-label="Movie preview">
-      {#if session.videoError}
-        <div class="alert video-error" role="alert">
-          {session.videoError}<button onclick={() => session.retryProxy()}>Retry</button>
-        </div>
-      {/if}
       <div class="video-stage">
-        {#if session.playReason && !session.proxyBuildingMessage}<p class="play-reason">
-            {session.playReason}
-          </p>{/if}
         <!-- svelte-ignore a11y_media_has_caption -->
         <video
           bind:this={video}
@@ -1551,9 +1521,6 @@
           onseeked={() => session.onVideoSeeked()}
           onerror={() => session.onVideoError()}
         ></video>
-        {#if session.frameLoading}<p class="play-reason" role="status">
-            Loading source frame…
-          </p>{/if}
         {#if session.frameUrl}<PluginFramePicker
             src={session.frameUrl}
             sourceTimeMs={session.frameTimeMs}
@@ -1624,7 +1591,9 @@
           <button
             class="play-button"
             aria-label={session.playing ? 'Pause' : 'Play'}
-            title={`${session.playing ? 'Pause' : 'Play'} (${commandChord('play-pause')})`}
+            title={!session.canPlay && session.playReason
+              ? session.playReason
+              : `${session.playing ? 'Pause' : 'Play'} (${commandChord('play-pause')})`}
             disabled={!session.canPlay}
             onclick={() => runCommand('play-pause')}
             ><StudioIcon name={session.playing ? 'pause' : 'play'} size={20} /></button
@@ -1672,26 +1641,6 @@
         </div>
         <time>{timeLabel}</time>
       </div>
-      {#if session.sceneCuts?.status === 'none' || session.sceneCuts?.status === 'stale'}
-        <p class="scene-cut-status">
-          {session.sceneCuts.status === 'stale'
-            ? 'Scene cuts are out of date.'
-            : 'No scene cuts for this movie.'}
-          {#if !session.sceneCutDenied && !session.nonAdmin}
-            <button
-              type="button"
-              disabled={!session.canManage}
-              title={session.canManage
-                ? 'Detect scenes for this movie'
-                : 'Admin is required to detect scenes'}
-              onclick={() => void session.detectSceneCuts()}>Detect scenes</button
-            >
-          {/if}
-        </p>
-      {/if}
-      {#if session.sceneCutError}<p class="scene-cut-status" role="alert">
-          {session.sceneCutError}
-        </p>{/if}
     </section>
     <WorkspaceSplitter
       label="Inspector width"
@@ -1753,57 +1702,6 @@
     </div>
   {/if}
   {#if session.effectPickerOpen}<EffectPicker {session} />{/if}
-  {#if session.sidecarLoadError || session.recoveryUnavailable || session.restored || session.alert || session.importWarning || previewError || routingError || screen.error || (previewState === 'on' && session.photosensitivity)}
-    <section class="editor-messages" aria-label="Editor messages">
-      {#if previewState === 'on' && session.photosensitivity}
-        <p class="photosensitivity-notice" role="status" aria-label="Photosensitivity">
-          {session.photosensitivity}
-        </p>
-      {/if}
-      {#if session.sidecarLoadError}
-        <div class="alert" role="alert" aria-label="Project sidecar unavailable">
-          Project notes could not be loaded ({session.sidecarLoadError}). Saving is blocked to
-          protect existing project data; track editing and export remain available.
-          <button onclick={() => void session.retryProjectSidecarLoad()}>Retry project load</button>
-        </div>
-      {/if}
-      {#if session.recoveryUnavailable}
-        <div class="alert" role="alert" aria-label="Local recovery unavailable">
-          Local recovery unavailable. Your edits and exports still work, but this browser cannot
-          save a recovery copy.
-          <button onclick={() => void session.retryLocalRecovery()}>Retry</button>
-        </div>
-      {/if}
-      {#if session.restored}<p class="crash-recovery" role="status" aria-label="Crash recovery">
-          {session.restored} <button onclick={() => (session.restored = '')}>Dismiss</button>
-        </p>{/if}
-      {#if session.alert}<div class="alert" role="alert">
-          {session.alert}
-          {#if session.saveConflict}
-            <button
-              onclick={() => {
-                if (window.confirm('Reload the server track and discard your unsaved changes?'))
-                  void session.reloadFromServer();
-              }}>Reload</button
-            >
-            <button onclick={() => void session.saveAsNewTrack()}>Save as new track</button>
-          {/if}
-        </div>{/if}
-      {#if session.importWarning}<div class="watch-confirmation" role="status">
-          The imported track's duration differs from this movie. <button
-            onclick={() => session.useMovieDuration()}>Use movie duration</button
-          >
-        </div>{/if}
-      {#if previewError}<div class="alert" role="alert">{previewError}</div>{/if}
-      {#if routingError}<div class="alert" role="alert">{routingError}</div>{/if}
-      {#if screen.error}
-        <div class="alert" role="alert">
-          {screen.error}
-          <button aria-label="Dismiss screen error" onclick={() => (screen.error = '')}>×</button>
-        </div>
-      {/if}
-    </section>
-  {/if}
   {#if session.helpOpen}
     <div class="modal-backdrop">
       <div
@@ -2063,31 +1961,6 @@
       </div>
     </div>
   {/if}
-  {#if notices.length}
-    <div class="notices" role="region" aria-label="Notifications">
-      {#each notices as notice (notice.id)}
-        <div class="notice" class:error={notice.error}>
-          {#if notice.persistent && notice.key}<p
-              role="status"
-              aria-label={PROGRESS_LABELS[notice.key]}
-            >
-              {notice.message}
-            </p>{:else if notice.id === notices.findLast((item) => !item.persistent)?.id}<p
-              role="status"
-              aria-label="Editor feedback"
-            >
-              {notice.message}
-            </p>{:else}<p>{notice.message}</p>{/if}
-          <button
-            type="button"
-            class="notice-close"
-            aria-label="Dismiss notification"
-            onclick={() => closeNotice(notice)}><StudioIcon name="close" size={14} /></button
-          >
-        </div>
-      {/each}
-    </div>
-  {/if}
 </div>
 
 <style>
@@ -2101,10 +1974,6 @@
     padding: 32px;
     text-align: center;
     background: var(--bg);
-  }
-  .route-status p {
-    margin: 0;
-    color: var(--text-muted);
   }
   .editor-hidden {
     display: none;
@@ -2241,27 +2110,6 @@
     transform: translateX(12px);
     background: var(--on-accent);
   }
-  .preview-status,
-  .preview-reason {
-    max-width: 220px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--text-muted);
-    font-size: 11px;
-    line-height: 1.3;
-  }
-  .preview-status {
-    overflow-wrap: anywhere;
-  }
-  .preview-reason {
-    flex-basis: 100%;
-    max-height: 4em;
-    overflow: auto;
-    margin-left: auto;
-    text-align: right;
-  }
   .switch-track {
     display: inline-flex;
     align-items: center;
@@ -2289,14 +2137,6 @@
   .file-input {
     display: none;
   }
-  .no-room {
-    padding: 8px 16px;
-    border-radius: 0;
-    font-size: 12px;
-  }
-  .no-room a {
-    margin-left: 6px;
-  }
   .workspace {
     position: relative;
     grid-row: 4;
@@ -2313,11 +2153,6 @@
     display: flex;
     flex-direction: column;
     padding: var(--space-4);
-  }
-  .video-error {
-    flex: 0 0 auto;
-    max-height: 35%;
-    overflow: auto;
   }
   .video-stage {
     flex: 1;
@@ -2388,13 +2223,6 @@
   .SPATIAL_FLOOR.off {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-muted) 55%, transparent);
   }
-  .play-reason {
-    position: absolute;
-    z-index: 1;
-    bottom: 4px;
-    background: var(--overlay-bg);
-    padding: 4px 8px;
-  }
   .transport {
     display: flex;
     flex-direction: column;
@@ -2419,15 +2247,6 @@
   .transport-row .play-button {
     margin: 0 8px;
   }
-  .scene-cut-status {
-    margin: 0 0 8px;
-    color: var(--text-muted);
-    font-size: 12px;
-    text-align: center;
-  }
-  .scene-cut-status button {
-    margin-left: 8px;
-  }
   .transport button {
     background: transparent;
     border-color: transparent;
@@ -2451,13 +2270,6 @@
     background: var(--warning-soft);
     border-radius: 4px;
     font-size: 11px;
-  }
-  .photosensitivity-notice {
-    margin: 0;
-    padding: 6px 10px;
-    color: var(--text);
-    background: var(--surface2);
-    font-size: 12px;
   }
   .workspace :global(.inspector) {
     grid-area: inspector;
@@ -2493,92 +2305,6 @@
   }
   .channel-context-menu button {
     text-align: left;
-  }
-  .editor-messages {
-    grid-row: 3;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-    min-width: 0;
-    max-height: min(30vh, 240px);
-    overflow: auto;
-    padding: 8px 16px;
-  }
-  .crash-recovery {
-    margin: 0;
-    padding: 8px;
-    color: var(--text);
-    background: var(--surface2);
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-  }
-  .notices {
-    position: fixed;
-    z-index: 30;
-    right: 16px;
-    bottom: 16px;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 8px;
-    max-width: min(420px, calc(100vw - 32px));
-    pointer-events: none;
-  }
-  .notice {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 10px 10px 10px 14px;
-    color: var(--text);
-    font-size: 13px;
-    line-height: 1.4;
-    border: 1px solid var(--border-strong);
-    border-left: 3px solid var(--accent);
-    border-radius: var(--radius-sm);
-    background: var(--surface2);
-    box-shadow: var(--shadow-popover);
-    pointer-events: auto;
-    animation: notice-in 160ms ease-out;
-  }
-  .notice.error {
-    border-left-color: var(--danger);
-  }
-  .notice p {
-    flex: 1;
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-  .notice-close {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    color: var(--text-muted);
-    border: 0;
-    background: transparent;
-  }
-  @keyframes notice-in {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .notice {
-      animation: none;
-    }
-  }
-  .alert {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    padding: 10px;
-    color: var(--danger);
-    background: var(--surface2);
-    border: 1px solid var(--danger);
-    border-radius: 6px;
   }
   .modal-backdrop {
     position: fixed;

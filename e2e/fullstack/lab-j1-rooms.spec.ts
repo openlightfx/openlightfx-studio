@@ -39,7 +39,7 @@ async function prepare(page: Page, request: APIRequestContext) {
 }
 async function save(page: Page) {
   await page.getByRole('button', { name: 'Save room', exact: true }).click();
-  await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
 }
 async function rooms(request: APIRequestContext) {
   const response = await request.get(`${base}/OpenLightFX/Studio/Rooms`, { headers });

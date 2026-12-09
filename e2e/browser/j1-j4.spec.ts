@@ -79,7 +79,6 @@ requirement(
       route.fulfill({ status: 503, json: { message: 'Emby is unreachable' } })
     );
     await page.goto('/?api_key=browser-test#/library');
-    await expect(page.getByLabel('Local development')).toContainText('Local dev');
     await expect(page.getByRole('alert')).toContainText(/can't reach.*plugin/i);
     await expect(page.locator('input[accept*="video"], input[accept*="mp4"]')).toHaveCount(0);
     await expect(page.getByRole('link', { name: /Proxy Fixture/ })).toHaveCount(0);
@@ -866,7 +865,7 @@ requirement(
     await openFixtureEditor(page);
     await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
     await page.keyboard.press('Delete');
-    await expect(page.getByRole('status', { name: 'Editor feedback' })).toHaveText(
+    await expect(page.getByRole('status', { name: 'Studio feedback' })).toHaveText(
       'Nothing selected'
     );
     expect(await total(page)).toBe(4);

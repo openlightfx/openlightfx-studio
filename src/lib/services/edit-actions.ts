@@ -26,7 +26,6 @@ export function copySelectedKeyframes(): void {
   const sel = getSelectedKeyframes();
   if (!sel) return;
   clipboardStore.copy(sel.keyframes, sel.channelId);
-  toastStore.info(`Copied ${sel.keyframes.length} keyframe${sel.keyframes.length > 1 ? 's' : ''}`);
 }
 
 export function cutSelectedKeyframes(): void {
@@ -37,7 +36,6 @@ export function cutSelectedKeyframes(): void {
     projectStore.removeKeyframe(kf.id);
   }
   timelineStore.clearSelection();
-  toastStore.info(`Cut ${sel.keyframes.length} keyframe${sel.keyframes.length > 1 ? 's' : ''}`);
 }
 
 export function pasteKeyframes(): void {
@@ -51,12 +49,8 @@ export function pasteKeyframes(): void {
     for (const kf of result.keyframes) {
       projectStore.addKeyframe(kf.channelId, kf.timestampMs, kf);
     }
-    toastStore.info(
-      `Pasted ${result.keyframes.length} keyframe${result.keyframes.length > 1 ? 's' : ''}`
-    );
   } else if (result.type === 'effect') {
     projectStore.addEffectKeyframe(result.effect);
-    toastStore.info('Pasted effect');
   }
 }
 
@@ -126,7 +120,6 @@ export async function openProject(): Promise<void> {
   try {
     const project = await loadProjectFile(file);
     projectStore.loadProject(project);
-    toastStore.success('Project opened');
   } catch {
     toastStore.error('Failed to open project file');
   }
@@ -136,14 +129,12 @@ export async function openVideo(): Promise<void> {
   const file = await pickFile('video/*,.mp4,.mkv,.webm,.mov,.avi');
   if (!file) return;
   videoStore.loadFile(file);
-  toastStore.success(`Loaded video: ${file.name}`);
 }
 
 export async function saveProject(): Promise<void> {
   try {
     await saveProjectFile(projectStore.project.file);
     projectStore.markClean();
-    toastStore.success('Project saved');
   } catch {
     toastStore.error('Save failed');
   }
@@ -154,7 +145,6 @@ export async function saveProjectAs(): Promise<void> {
   try {
     await saveProjectFile(projectStore.project.file);
     projectStore.markClean();
-    toastStore.success('Project saved');
   } catch {
     toastStore.error('Save failed');
   }
@@ -166,7 +156,6 @@ export async function importLightFX(): Promise<void> {
   try {
     const track = await importLightFXFile(file);
     projectStore.setTrack(track);
-    toastStore.success('Imported .lightfx track');
   } catch {
     toastStore.error('Failed to import .lightfx file');
   }

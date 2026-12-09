@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { syncNotice } from '$lib/stores/notify.svelte';
   import StudioHeader from '$lib/components/layout/StudioHeader.svelte';
   import { fetchItemsPage } from '$lib/api/client';
   import { loadBulbs, loadRooms } from '$lib/api/rooms';
@@ -21,6 +22,48 @@
   let moreError = $state('');
   let moreController: AbortController | undefined;
   let sentinel = $state<HTMLElement | undefined>();
+
+  // Every message goes to the one app-wide notification region.
+  syncNotice('library-no-room', () =>
+    roomCount === 0
+      ? {
+          message: 'No room set up. You can still write tracks.',
+          actions: [
+            namedBulbCount === 0
+              ? { label: 'Find and name bulbs', href: '#/bulbs' }
+              : { label: 'Set up a room', href: '#/rooms' },
+          ],
+        }
+      : null
+  );
+  syncNotice('library-error', () =>
+    error
+      ? {
+          message: `Studio can't reach the OpenLightFX plugin. ${error}`,
+          kind: 'error',
+          actions: [{ label: 'Retry', onclick: () => void searchItems(search.trim()) }],
+        }
+      : null
+  );
+  syncNotice('library-more-error', () =>
+    moreError
+      ? {
+          message: `Couldn't load more movies. ${moreError}`,
+          kind: 'error',
+          actions: [{ label: 'Retry', onclick: retryMore }],
+        }
+      : null
+  );
+  syncNotice('library-empty', () =>
+    !error && !loading && items.length === 0
+      ? search.trim()
+        ? {
+            message: `No movies match "${search}". Check the spelling or clear the search.`,
+            actions: [{ label: 'Clear search', onclick: () => updateSearch('') }],
+          }
+        : { message: 'Emby has no movies yet. Add a movie library in Emby, then come back.' }
+      : null
+  );
 
   // Fetch the next page whenever the end of the grid scrolls near the viewport.
   $effect(() => {
@@ -123,12 +166,6 @@
 <svelte:head><title>Library · OpenLightFX Studio</title></svelte:head>
 <div class="library-app studio-page">
   <StudioHeader current="library" />
-  {#if roomCount === 0}<p class="no-room">
-      No room set up. You can still write tracks.
-      {#if namedBulbCount === 0}<a href="#/bulbs">Find and name bulbs</a>{:else}<a href="#/rooms"
-          >Set up a room</a
-        >{/if}
-    </p>{/if}
   <main>
     <section class="page-intro">
       <p class="eyebrow">From your Emby server</p>
@@ -145,25 +182,16 @@
         /></label
       >
     </div>
-    {#if error}<p role="alert" class="error">
-        Studio can't reach the OpenLightFX plugin. {error}
-        <button onclick={() => void searchItems(search.trim())}>Retry</button>
-      </p>
+    {#if error}
+      <!-- The error and Retry are in the notification region. -->
     {:else if loading}
-      <div class="loading-state" role="status" aria-label="Loading movies">
-        <p class="loading-label">Loading movies…</p>
+      <div class="loading-state" aria-busy="true">
         <div class="grid" aria-hidden="true">
           {#each Array(8) as _}<div class="placeholder"></div>{/each}
         </div>
       </div>
     {:else if items.length === 0}
-      {#if search.trim()}<p class="empty">
-          No movies match "{search}". Check the spelling or clear the search.
-          <button onclick={() => updateSearch('')}>Clear search</button>
-        </p>
-      {:else}<p class="empty">
-          Emby has no movies yet. Add a movie library in Emby, then come back.
-        </p>{/if}
+      <!-- The empty-library message is in the notification region. -->
     {:else}
       <div class="grid" aria-label="Movies">
         {#each items as item (item.itemId)}
@@ -186,15 +214,9 @@
           </a>
         {/each}
       </div>
-      {#if moreError}<p role="alert" class="error more">
-          Couldn't load more movies. {moreError}
-          <button onclick={retryMore}>Retry</button>
-        </p>
-      {:else if hasMore}
+      {#if !moreError && hasMore}
         <div class="more" bind:this={sentinel}>
-          {#if loadingMore}<p role="status">Loading more movies…</p>{:else}<button
-              onclick={() => void loadMore()}>Load more movies</button
-            >{/if}
+          {#if !loadingMore}<button onclick={() => void loadMore()}>Load more movies</button>{/if}
         </div>
       {/if}
     {/if}
@@ -202,12 +224,6 @@
 </div>
 
 <style>
-  .no-room {
-    margin: var(--space-6) var(--page-gutter) 0;
-  }
-  .no-room a {
-    margin-left: var(--space-2);
-  }
   main {
     max-width: 1800px;
     margin: 0 auto;
@@ -270,10 +286,6 @@
     font-size: 18px;
     font-weight: 600;
   }
-  .loading-label {
-    margin: 0 0 12px;
-    color: var(--text-muted);
-  }
   .placeholder {
     background: linear-gradient(
       100deg,
@@ -325,27 +337,6 @@
   .movie:focus-visible {
     outline: 2px solid var(--accent2);
     outline-offset: 3px;
-  }
-  .empty,
-  .error {
-    margin: 30px 0;
-    color: var(--text-muted);
-  }
-  .error {
-    color: var(--danger);
-    background: var(--danger-soft);
-    padding: var(--space-5);
-    border-radius: var(--radius);
-  }
-  .empty {
-    padding: var(--space-12);
-    text-align: center;
-    background: var(--surface);
-    border-radius: var(--radius-lg);
-  }
-  .error button,
-  .empty button {
-    margin-left: var(--space-3);
   }
   @media (max-width: 600px) {
     main {

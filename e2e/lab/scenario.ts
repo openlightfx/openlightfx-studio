@@ -111,7 +111,7 @@ export async function runLabScenario(
     }
   }
   await page.getByRole('button', { name: 'Save room', exact: true }).click();
-  await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   const savedRooms = await (
     await request.get(`${base}/OpenLightFX/Studio/Rooms`, { headers })
   ).json();

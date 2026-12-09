@@ -2,17 +2,16 @@
   import type { SceneMarker } from '$lib/domain';
   import type { StudioSession } from '$lib/studio/session.svelte';
   import { formatElapsedTime, parseElapsedTime } from '$lib/domain';
+  import { notifications } from '$lib/stores/notifications.svelte';
   let { session } = $props<{ session: StudioSession }>();
   // All of the movie's scene markers (detected and manual), stored by the plugin.
   const markers = $derived(session.sceneMarkers);
-  let error = $state('');
   function updateTime(id: string, value: string) {
     const timeMs = parseElapsedTime(value);
     if (timeMs == null || timeMs > session.durationMs()) {
-      error = 'Enter a marker time as hh:mm:ss.mmm inside the movie.';
+      notifications.error('Enter a marker time as hh:mm:ss.mmm inside the movie.');
       return;
     }
-    error = '';
     session.updateMarker(id, { timeMs });
   }
 </script>
@@ -33,7 +32,6 @@
       onclick={() => session.navigateMarker(1)}>Next marker</button
     >
   </div>
-  {#if error}<p role="alert">{error}</p>{/if}
   {#if !markers.length}<p>No scene markers. Press M in the timeline to mark the playhead.</p>{/if}
   <ol aria-label="Scene markers">
     {#each markers as marker (marker.id)}

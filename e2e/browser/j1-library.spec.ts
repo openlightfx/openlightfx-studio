@@ -60,11 +60,11 @@ requirement(
       await route.fulfill({ json: movies });
     });
     await page.goto('/?api_key=browser-test#/library');
-    await expect(page.getByRole('status', { name: 'Loading movies' })).toBeVisible();
-    await expect(page.getByText('Loading movies…')).toBeVisible();
+    await expect(page.locator('.loading-state')).toBeVisible();
+    await expect(page.getByText('Loading movies…')).toHaveCount(0);
     await expect(page.locator('.placeholder')).toHaveCount(8);
     await expect(page.getByRole('link', { name: /clip short/i })).toBeVisible();
-    await expect(page.getByRole('status', { name: 'Loading movies' })).toHaveCount(0);
+    await expect(page.locator('.loading-state')).toHaveCount(0);
   }
 );
 
@@ -118,17 +118,13 @@ requirement(
     await page.route('**/OpenLightFX/Studio/Items**', (route) => route.fulfill({ json: movies }));
     await page.route('**/OpenLightFX/Studio/Tracks?**', (route) => route.fulfill({ json: [] }));
     await page.goto('/?api_key=browser-test#/library');
-    await page
-      .locator('.no-room')
-      .getByRole('link', { name: /find and name bulbs/i })
-      .click();
+    const notices = page.getByRole('region', { name: 'Notifications' });
+    await notices.getByRole('link', { name: /find and name bulbs/i }).click();
     await expect(page).toHaveURL(/#\/bulbs$/);
 
     bulbs = [{ id: 'named', name: 'Desk lamp', isNamed: true }];
     await page.getByRole('link', { name: 'Library', exact: true }).click();
-    await expect(
-      page.locator('.no-room').getByRole('link', { name: /set up a room/i })
-    ).toBeVisible();
+    await expect(notices.getByRole('link', { name: /set up a room/i })).toBeVisible();
     rooms = [
       {
         id: 'room-1',
@@ -139,7 +135,7 @@ requirement(
       },
     ];
     await page.reload();
-    await expect(page.locator('.no-room')).toHaveCount(0);
+    await expect(notices.getByRole('link', { name: /set up a room/i })).toHaveCount(0);
   }
 );
 
@@ -175,7 +171,7 @@ requirement(
       page.getByText('Emby has no movies yet. Add a movie library in Emby, then come back.')
     ).toBeVisible();
     await page.getByRole('searchbox').fill('   ');
-    await expect(page.getByRole('status', { name: 'Loading movies' })).toHaveCount(0);
+    await expect(page.locator('.loading-state')).toHaveCount(0);
     await expect(
       page.getByText('Emby has no movies yet. Add a movie library in Emby, then come back.')
     ).toBeVisible();
@@ -197,7 +193,7 @@ requirement(
       await route.fulfill({ json: movies });
     });
     await page.reload();
-    await expect(page.getByRole('status', { name: 'Loading movies' })).toBeVisible();
+    await expect(page.locator('.loading-state')).toBeVisible();
     expect(
       await page
         .locator('.placeholder')

@@ -228,13 +228,6 @@
     // Show info toast for skipped channels (STU-059c)
     if (skippedChannels.length > 0) {
       toastStore.info(`Effect applied. Skipped missing channels: ${skippedChannels.join(', ')}`);
-    } else {
-      const affectedCount = pattern
-        ? [...spreadChannelIds].filter((id) => existingChannelIds.has(id)).length
-        : channelIds.length;
-      toastStore.success(
-        `${def.name} effect placed on ${affectedCount} channel${affectedCount !== 1 ? 's' : ''}`
-      );
     }
   }
 

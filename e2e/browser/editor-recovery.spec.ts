@@ -173,6 +173,8 @@ requirement(
     await page.goto('/emby/OpenLightFX/studio/?api_key=browser-test#/edit/42/proxy-fixture');
     const unavailable = page.getByRole('alert', { name: 'Local recovery unavailable' });
     await expect(unavailable).toBeVisible();
+    // The notice can appear while the editor is still opening; wait for the track to load.
+    await expect(page.getByLabel('Track title', { exact: true })).toHaveValue('Proxy Fixture');
     await page.getByLabel('Track title', { exact: true }).fill('Edited while upgrade blocked');
     expect((await new ActiveEditorPage(page).exportTrack()).metadata.title).toBe(
       'Edited while upgrade blocked'

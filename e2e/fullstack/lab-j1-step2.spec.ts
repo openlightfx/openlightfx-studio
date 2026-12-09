@@ -265,17 +265,22 @@ requirement(
         (await request.delete(`${base}/OpenLightFX/Studio/Rooms/${room.id}`, { headers })).ok()
       ).toBeTruthy();
     await openLibrary(page);
-    await expect(page.locator('.no-room')).toBeVisible();
-    await page.getByRole('link', { name: 'Set up a room', exact: true }).click();
+    const notices = page.getByRole('region', { name: 'Notifications' });
+    await expect(notices.getByRole('link', { name: 'Set up a room', exact: true })).toBeVisible();
+    await notices.getByRole('link', { name: 'Set up a room', exact: true }).click();
     await expect(page).toHaveURL(/#\/rooms$/);
     const devices = await api(request, '/OpenLightFX/Studio/Devices');
     await page.getByLabel('Room name').fill('Step 2 Room');
     await page.getByLabel('Screen (the Emby app in this room)').selectOption(devices[0].deviceId);
     await page.getByRole('button', { name: 'Save room', exact: true }).click();
-    await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Next: pick a movie →', exact: true }).click();
     await expect(page).toHaveURL(/#\/library$/);
     await expect(page.locator('a.movie')).toHaveCount(3);
-    await expect(page.locator('.no-room')).toHaveCount(0);
+    await expect(
+      page
+        .getByRole('region', { name: 'Notifications' })
+        .getByRole('link', { name: 'Set up a room' })
+    ).toHaveCount(0);
   }
 );

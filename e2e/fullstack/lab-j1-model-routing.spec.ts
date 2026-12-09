@@ -60,7 +60,7 @@ requirement(
     const saveButton = page.getByRole('button', { name: 'Save room', exact: true });
     await expect(saveButton).toBeEnabled();
     await saveButton.click();
-    await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
     const replacementRooms = await (
       await request.get(`${base}/OpenLightFX/Studio/Rooms`, { headers })
     ).json();
@@ -86,7 +86,7 @@ requirement(
       .filter({ hasText: 'Desk lamp' });
     await expect(renamedBulb).toContainText('→ Ambient');
     await page.getByRole('button', { name: 'Save room', exact: true }).click();
-    await expect(page.getByText('Room saved.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
     await page.reload();
     await expect(
       page.getByRole('group', { name: 'Placed bulb' }).filter({ hasText: 'Desk lamp' })

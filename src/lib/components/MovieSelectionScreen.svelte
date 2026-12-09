@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { announce, syncNotice } from '$lib/stores/notify.svelte';
   import StudioHeader from '$lib/components/layout/StudioHeader.svelte';
   import { Button, Modal, Select } from '$lib/components/shared/index.js';
   import {
@@ -225,6 +226,29 @@
     location.hash = `#/edit/${encodeURIComponent(item!.itemId)}/${encodeURIComponent(track.trackId)}`;
   }
 
+  // Every message goes to the one app-wide notification region.
+  announce(() => selectionStatus, 'success');
+  announce(() => selectionError);
+  announce(() => fileError);
+  announce(() => deleteError);
+  syncNotice('movie-error', () =>
+    failed
+      ? {
+          message: failed,
+          kind: 'error',
+          dismissible: false,
+          actions: [{ label: 'Return to the Library', href: '#/library' }],
+        }
+      : null
+  );
+  const activeTrackHint = $derived(
+    selectionAdmin === false
+      ? 'Only an Emby administrator can change the active track.'
+      : selectionAdmin === null
+        ? 'Track selection is unavailable because permissions could not be checked.'
+        : ''
+  );
+
   async function changeActiveTrack(value: string) {
     if (!item || selectionPending || (value !== 'none' && !value.startsWith('track:'))) return;
     const previous = activeSelection;
@@ -236,8 +260,6 @@
       const trackId = value === 'none' ? null : value.slice('track:'.length);
       await setActiveTrack(item.itemId, trackId);
       tracks = tracks.map((track) => ({ ...track, active: track.trackId === trackId }));
-      selectionStatus =
-        trackId === null ? 'Lighting is off for this movie.' : 'Active track saved.';
     } catch (error) {
       activeSelection = previous;
       selectionError = (error as Error).message || 'Could not change the active track.';
@@ -338,8 +360,7 @@
   <StudioHeader current="library" />
   <main>
     <a href="#/library">← Library</a>
-    {#if failed}<p role="alert">{failed} <a href="#/library">Return to the Library</a></p>
-    {:else if loading}<p role="status">Loading movie and tracks…</p>
+    {#if failed || loading}<div aria-busy={loading}></div>
     {:else if item}
       <section class="movie-heading">
         {#if item.posterUrl && !missingPoster}<img
@@ -360,7 +381,7 @@
         </div>
       </section>
       <section class="playback-controls" aria-label="Emby playback">
-        <div class="active-track">
+        <div class="active-track" title={activeTrackHint || undefined}>
           <Select
             label="Active Track"
             value={activeSelection}
@@ -368,18 +389,9 @@
             disabled={!selectionReady || selectionPending || selectionAdmin !== true}
             onchange={(value) => void changeActiveTrack(value)}
           />
-          {#if selectionAdmin === false}
-            <p class="muted">Only an Emby administrator can change the active track.</p>
-          {:else if selectionAdmin === null}
-            <p class="muted">
-              Track selection is unavailable because permissions could not be checked.
-            </p>
-          {:else}
+          {#if !activeTrackHint}
             <p class="muted">Applies to all rooms the next time this movie starts in Emby.</p>
           {/if}
-          {#if selectionPending}<p role="status">Saving selection…</p>{/if}
-          {#if selectionStatus}<p role="status">{selectionStatus}</p>{/if}
-          {#if selectionError}<p class="error" role="alert">{selectionError}</p>{/if}
         </div>
         <a class="button-link" href={embyMovieUrl(item.itemId)}>Go To Emby</a>
       </section>
@@ -394,9 +406,8 @@
                 <strong>{track.title || 'Untitled track'}</strong>
                 {#if track.active}<span class="badge">Plays in Emby</span>{/if}
                 <p>
-                  {detail?.layout
-                    ? layoutLabel(detail.layout)
-                    : detail?.author || 'Checking track…'} · {detail?.author || '—'} · {track.updatedAt
+                  {detail?.layout ? layoutLabel(detail.layout) : detail?.author || '…'} · {detail?.author ||
+                    '—'} · {track.updatedAt
                     ? new Date(track.updatedAt).toLocaleString()
                     : 'Not saved'}
                 </p>
@@ -404,8 +415,8 @@
               <div class="track-actions">
                 {#if detail?.layout}
                   <button class="primary" onclick={() => openTrack(track)}>Open</button>
-                {:else if detail}<span class="invalid" role="status"
-                    >Can't open: {detail.author}</span
+                {:else if detail}<button disabled title={`Can't open: ${detail.author}`}
+                    >Can't open</button
                   >{/if}
                 <button
                   class="danger"
@@ -431,7 +442,6 @@
                 void importFile(file);
               }}
             />
-            {#if fileError}<p class="error" role="alert">{fileError}</p>{/if}
             <p>Marketplace: browse tracks others have made — coming later.</p>
           </div>
         </section>
@@ -489,9 +499,9 @@
             Starts with the layout’s channels, all dark, and no keyframes. Nothing is written until
             you save.
           </p>
-          {#if !item.runtimeMs}<p role="status">Reading the movie’s length…</p>{/if}
           <button
             class="primary create-button"
+            title={!item.runtimeMs ? 'Reading the movie’s length…' : undefined}
             disabled={!item.runtimeMs || opening}
             onclick={createTrack}>Create track</button
           >
@@ -518,7 +528,6 @@
           </p>
         {/if}
         <p class="text-xs text-textMuted">The movie and its edit proxy will not be deleted.</p>
-        {#if deleteError}<p class="error" role="alert">{deleteError}</p>{/if}
       </div>
     {/if}
     {#snippet footer()}
@@ -644,10 +653,6 @@
     border-top: 1px solid var(--border);
   }
 
-  .invalid,
-  .error {
-    color: var(--danger);
-  }
   .create {
     display: flex;
     flex-direction: column;

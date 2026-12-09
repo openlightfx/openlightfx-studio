@@ -165,7 +165,6 @@ requirement(
     await page.keyboard.press('Control+a');
     await expect(page.getByRole('heading', { name: '2 selected keyframes' })).toBeVisible();
     await expect(page.getByLabel('Keyframe time')).toBeDisabled();
-    await expect(page.getByText('Mixed RGB and Kelvin modes')).toBeVisible();
     await page.getByLabel('Brightness value').fill('37');
     await page.getByLabel('Brightness value').blur();
     const downloaded = page.waitForEvent('download');

@@ -1,5 +1,5 @@
 // ============================================================
-// UI types — panels, toast, context menu, modals
+// UI types — panels, context menu, modals
 // ============================================================
 
 /** UI panel visibility and layout state */
@@ -42,16 +42,6 @@ export type PropertiesContext =
   | { type: 'keyframe'; keyframeIds: string[] }
   | { type: 'effect'; effectKeyframeId: string }
   | { type: 'scene-marker'; sceneMarkerId: string };
-
-/** Toast notification */
-export interface Toast {
-  id: string;
-  message: string;
-  type: ToastType;
-  durationMs: number;
-}
-
-export type ToastType = 'info' | 'success' | 'warning' | 'error';
 
 /** Context menu definition */
 export interface ContextMenu {
@@ -103,10 +93,6 @@ import type { RGBColor } from './track.js';
 
 /** Maximum color history size (STU-042) */
 export const MAX_COLOR_HISTORY = 16;
-
-/** Toast defaults */
-export const DEFAULT_TOAST_DURATION_MS = 3000;
-export const ERROR_TOAST_DURATION_MS = 5000;
 
 /** Auto-save interval (STU-064) */
 export const AUTO_SAVE_INTERVAL_MS = 60_000; // 1 minute
