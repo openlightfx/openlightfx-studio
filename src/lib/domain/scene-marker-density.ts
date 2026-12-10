@@ -6,9 +6,9 @@ export interface SceneDensityMark {
 }
 
 export interface SceneDensityOptions {
-  /** Minimum pixels between detected-cut handles. */
+  /** Minimum pixels between detected-cut handles (default 8). */
   minHandlePx?: number;
-  /** Lane guides appear only when a cut is at least this far from its neighbors. */
+  /** Lane guides appear only when a cut is at least this far from its neighbors (default 8 px). */
   minGuidePx?: number;
   /** Cap on detected-cut handles in the visible window. */
   maxHandles?: number;
@@ -29,8 +29,8 @@ export function presentSceneMarks<T extends SceneDensityMark>(
   options: SceneDensityOptions = {}
 ): Array<T & { guide: boolean; cluster: number }> {
   if (!Number.isFinite(pxPerMs) || pxPerMs <= 0) return [];
-  const minHandlePx = options.minHandlePx ?? 10;
-  const minGuidePx = options.minGuidePx ?? 36;
+  const minHandlePx = options.minHandlePx ?? 8;
+  const minGuidePx = options.minGuidePx ?? 8;
   const maxHandles = options.maxHandles ?? 40;
   const start = Number.isFinite(viewStartMs) ? Math.min(viewStartMs, viewEndMs) : 0;
   const end = Number.isFinite(viewEndMs) ? Math.max(viewStartMs, viewEndMs) : start;
