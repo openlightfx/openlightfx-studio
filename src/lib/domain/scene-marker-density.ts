@@ -10,7 +10,7 @@ export interface SceneDensityOptions {
   minHandlePx?: number;
   /** Lane guides appear only when a cut is at least this far from its neighbors (default 8 px). */
   minGuidePx?: number;
-  /** Cap on detected-cut handles in the visible window. */
+  /** Optional cap on detected-cut handles in the visible window (none by default). */
   maxHandles?: number;
   selectedId?: string | null;
   draggingKey?: string | null;
@@ -31,7 +31,7 @@ export function presentSceneMarks<T extends SceneDensityMark>(
   if (!Number.isFinite(pxPerMs) || pxPerMs <= 0) return [];
   const minHandlePx = options.minHandlePx ?? 8;
   const minGuidePx = options.minGuidePx ?? 8;
-  const maxHandles = options.maxHandles ?? 40;
+  const maxHandles = options.maxHandles ?? Number.POSITIVE_INFINITY;
   const start = Number.isFinite(viewStartMs) ? Math.min(viewStartMs, viewEndMs) : 0;
   const end = Number.isFinite(viewEndMs) ? Math.max(viewStartMs, viewEndMs) : start;
   const pinned = (mark: T) =>

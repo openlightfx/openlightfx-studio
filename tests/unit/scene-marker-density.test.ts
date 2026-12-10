@@ -15,13 +15,29 @@ describe('scene marker density', () => {
     expect(presented.every((mark) => mark.guide && mark.cluster === 1)).toBe(true);
   });
 
-  it('collapses a dense run into a capped set of handles without lane guides', () => {
+  it('merges cuts closer than 8px into one handle without lane guides', () => {
+    // 200 cuts 5px apart: pairs merge, so there are fewer handles than cuts but no cap.
     const marks = Array.from({ length: 200 }, (_, index) => cut(index * 50));
     const presented = presentSceneMarks(marks, 0.1, 0, 10_000);
-    expect(presented.length).toBeLessThanOrEqual(40);
-    expect(presented.length).toBeGreaterThan(8);
+    expect(presented.length).toBeLessThan(200);
+    expect(presented.length).toBeGreaterThan(40);
     expect(presented.every((mark) => !mark.guide)).toBe(true);
     expect(presented.some((mark) => mark.cluster > 1)).toBe(true);
+  });
+
+  it('draws a lane guide for every cut at least 8px from its neighbors', () => {
+    // 100 cuts 10px apart: more than the old 40-handle cap, all get guides.
+    const marks = Array.from({ length: 100 }, (_, index) => cut(index * 100));
+    const presented = presentSceneMarks(marks, 0.1, 0, 10_000);
+    expect(presented).toHaveLength(100);
+    expect(presented.every((mark) => mark.guide && mark.cluster === 1)).toBe(true);
+  });
+
+  it('honors an explicit handle cap', () => {
+    const marks = Array.from({ length: 200 }, (_, index) => cut(index * 50));
+    const presented = presentSceneMarks(marks, 0.1, 0, 10_000, { maxHandles: 40 });
+    expect(presented.length).toBeLessThanOrEqual(40);
+    expect(presented.every((mark) => !mark.guide)).toBe(true);
   });
 
   it('always keeps manual markers and a selection outside the window', () => {

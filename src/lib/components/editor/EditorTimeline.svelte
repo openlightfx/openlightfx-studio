@@ -155,7 +155,8 @@
     return markerDragPreview?.key === handle.key ? markerDragPreview.timeMs : handle.timeMs;
   }
   const presentedScenes = $derived.by(() => {
-    const left = timelineContainer?.scrollLeft ?? session.scrollX;
+    // Read the reactive scroll state (not the DOM) so panning and scrubbing re-window the marks.
+    const left = session.scrollX;
     const width = visibleWidth || session.laneWidth || 1;
     const start = (left - headerWidth) / session.pxPerMs;
     const end = (left + width - headerWidth) / session.pxPerMs;
