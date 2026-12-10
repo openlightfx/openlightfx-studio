@@ -774,6 +774,88 @@
     window.addEventListener('pointerup', finish);
   }
 
+  // Studio draws its own horizontal scrollbar: desktop overlay scrollbars (GNOME/Firefox, macOS)
+  // hide the native one until hovered, and it is a primary way to move through the movie.
+  let scrollContentWidth = $state(0);
+  let hscrollTrack = $state<HTMLDivElement | undefined>();
+  let hscrollTrackWidth = $state(0);
+  let thumbDrag: { pointerId: number; startX: number; startScroll: number } | null = null;
+  function measureScrollContent() {
+    if (timelineContainer) scrollContentWidth = timelineContainer.scrollWidth;
+  }
+  $effect(() => {
+    // Content width follows zoom, duration, and the lane-header width.
+    void timelineWidth;
+    void headerWidth;
+    void visibleWidth;
+    queueMicrotask(measureScrollContent);
+  });
+  $effect(() => {
+    const track = hscrollTrack;
+    if (!track) return;
+    const observer = new ResizeObserver(() => (hscrollTrackWidth = track.clientWidth));
+    observer.observe(track);
+    hscrollTrackWidth = track.clientWidth;
+    return () => observer.disconnect();
+  });
+  const hscrollMax = $derived(Math.max(0, scrollContentWidth - visibleWidth));
+  const hscrollThumbWidth = $derived(
+    scrollContentWidth > 0
+      ? Math.min(
+          hscrollTrackWidth,
+          Math.max(48, (hscrollTrackWidth * visibleWidth) / scrollContentWidth)
+        )
+      : hscrollTrackWidth
+  );
+  const hscrollThumbLeft = $derived(
+    hscrollMax > 0
+      ? (Math.min(hscrollMax, Math.max(0, session.scrollX)) / hscrollMax) *
+          (hscrollTrackWidth - hscrollThumbWidth)
+      : 0
+  );
+  function setTimelineScroll(value: number) {
+    if (!timelineContainer) return;
+    session.manualFollowSuspended = true;
+    const max = timelineContainer.scrollWidth - timelineContainer.clientWidth;
+    timelineContainer.scrollLeft = Math.max(0, Math.min(max, value));
+  }
+  function hscrollThumbDown(event: PointerEvent) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    thumbDrag = { pointerId: event.pointerId, startX: event.clientX, startScroll: session.scrollX };
+  }
+  function hscrollThumbMove(event: PointerEvent) {
+    if (thumbDrag?.pointerId !== event.pointerId) return;
+    const travel = hscrollTrackWidth - hscrollThumbWidth;
+    if (travel <= 0) return;
+    setTimelineScroll(
+      thumbDrag.startScroll + ((event.clientX - thumbDrag.startX) / travel) * hscrollMax
+    );
+  }
+  function hscrollThumbUp(event: PointerEvent) {
+    if (thumbDrag?.pointerId === event.pointerId) thumbDrag = null;
+  }
+  function hscrollTrackDown(event: PointerEvent) {
+    if (event.button !== 0 || event.target !== event.currentTarget) return;
+    event.preventDefault();
+    const x = event.clientX - (event.currentTarget as HTMLElement).getBoundingClientRect().left;
+    const page = Math.max(1, visibleWidth - headerWidth);
+    setTimelineScroll(session.scrollX + (x < hscrollThumbLeft ? -page : page));
+  }
+  function hscrollKey(event: KeyboardEvent) {
+    const page = Math.max(1, visibleWidth - headerWidth);
+    const step = { ArrowLeft: -page / 10, ArrowRight: page / 10, PageUp: -page, PageDown: page }[
+      event.key
+    ];
+    if (event.key === 'Home') setTimelineScroll(0);
+    else if (event.key === 'End') setTimelineScroll(Number.POSITIVE_INFINITY);
+    else if (step !== undefined) setTimelineScroll(session.scrollX + step);
+    else return;
+    event.preventDefault();
+  }
+
   function timelineWheel(event: WheelEvent) {
     if (
       (event.ctrlKey || event.metaKey) &&
@@ -804,6 +886,7 @@
   <div class="timeline-main">
     <div
       class="timeline-scroll"
+      id="timeline-scroll"
       role="region"
       aria-label="Timeline scroll area"
       bind:this={timelineContainer}
@@ -811,6 +894,7 @@
         if (timelineContainer) {
           session.scrollX = timelineContainer.scrollLeft;
           visibleWidth = timelineContainer.clientWidth;
+          measureScrollContent();
         }
       }}
     >
@@ -1181,6 +1265,33 @@
         ></div>
       {/if}
     </div>
+    <div class="hscroll" style={`padding-left:${headerWidth}px`}>
+      <div
+        class="hscroll-track"
+        role="presentation"
+        bind:this={hscrollTrack}
+        onpointerdown={hscrollTrackDown}
+        class:inactive={hscrollMax <= 0}
+      >
+        <div
+          class="hscroll-thumb"
+          role="scrollbar"
+          tabindex="0"
+          aria-label="Scroll timeline"
+          aria-controls="timeline-scroll"
+          aria-orientation="horizontal"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(hscrollMax)}
+          aria-valuenow={Math.round(Math.min(hscrollMax, session.scrollX))}
+          style={`left:${hscrollThumbLeft}px;width:${hscrollThumbWidth}px`}
+          onpointerdown={hscrollThumbDown}
+          onpointermove={hscrollThumbMove}
+          onpointerup={hscrollThumbUp}
+          onpointercancel={hscrollThumbUp}
+          onkeydown={hscrollKey}
+        ></div>
+      </div>
+    </div>
   </div>
   <EffectStrip {session} />
   <ContextMenuComponent menu={markerMenu} onclose={() => (markerMenu = null)} />
@@ -1322,13 +1433,61 @@
   }
   .timeline-scroll {
     overflow: auto;
-    flex: 1 1 0;
+    /* Size to the lanes so the scrollbar sits directly beneath them. */
+    flex: 0 1 auto;
     min-height: 0;
     position: relative;
     cursor: grab;
   }
   .timeline-scroll:active {
     cursor: grabbing;
+  }
+  /* Studio's own scrollbar (below) replaces the native one, which overlay-scrollbar desktops hide. */
+  .timeline-scroll {
+    scrollbar-width: none;
+  }
+  .timeline-scroll::-webkit-scrollbar {
+    display: none;
+  }
+  .hscroll {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding-top: 4px;
+  }
+  .hscroll-track {
+    position: relative;
+    /* Clip the thumb while a resize is still being measured. */
+    overflow: hidden;
+    height: 14px;
+    border-radius: 7px;
+    background: var(--surface2);
+    border: 1px solid var(--border-strong);
+    cursor: pointer;
+  }
+  .hscroll-track.inactive {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .hscroll-thumb {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    border-radius: 6px;
+    background: var(--text-muted);
+    cursor: grab;
+    touch-action: none;
+  }
+  .hscroll-thumb:hover,
+  .hscroll-thumb:focus-visible {
+    background: var(--text);
+  }
+  .hscroll-thumb:active {
+    cursor: grabbing;
+    background: var(--text);
+  }
+  .hscroll-thumb:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .ruler-row {
     display: flex;
