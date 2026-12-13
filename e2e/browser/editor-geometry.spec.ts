@@ -56,10 +56,18 @@ requirement(
     await openFixtureEditor(page, { track: TWO_HOUR_10K_DOCUMENT, media: DOCUMENT_ONLY_MEDIA });
     const ruler = page.getByRole('slider', { name: 'Timeline ruler' });
     const box = (await ruler.boundingBox())!;
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const clickX = box.x + box.width / 2;
+    await page.mouse.click(clickX, box.y + box.height / 2);
+    // Derive the expected time from the actual CSS-pixel click coordinate. Browser input
+    // coordinates are quantized to physical pixels (notably at fractional device scales).
+    const expectedMs = ((clickX - box.x) / box.width) * TWO_HOUR_10K_DOCUMENT.metadata.durationMs;
+    const onePhysicalPixelMs =
+      TWO_HOUR_10K_DOCUMENT.metadata.durationMs /
+      box.width /
+      (await page.evaluate(() => devicePixelRatio));
     await expect
-      .poll(async () => Number(await ruler.getAttribute('aria-valuenow')))
-      .toBeCloseTo(3600000, -1);
+      .poll(async () => Math.abs(Number(await ruler.getAttribute('aria-valuenow')) - expectedMs))
+      .toBeLessThanOrEqual(onePhysicalPixelMs + 1);
   }
 );
 

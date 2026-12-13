@@ -48,8 +48,16 @@
       }
       if (e.key !== 'Tab' || !dialogEl) return;
 
-      const focusable = dialogEl.querySelectorAll<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      const focusable = [
+        ...dialogEl.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        ),
+      ].filter(
+        (element) =>
+          !element.matches(':disabled') &&
+          !element.closest('[aria-hidden="true"], [inert]') &&
+          element.getClientRects().length > 0 &&
+          getComputedStyle(element).visibility !== 'hidden'
       );
       if (focusable.length === 0) return;
 
@@ -87,13 +95,13 @@
     class="fixed inset-0 z-50 m-0 h-full w-full max-h-full max-w-full bg-transparent p-0 backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex open:items-center open:justify-center"
   >
     <div
-      class="animate-slide-up w-full {sizeClasses[
+      class="animate-slide-up flex max-h-[calc(100dvh-2rem)] w-full {sizeClasses[
         size
-      ]} rounded-lg border border-surface2 bg-surface shadow-2xl"
+      ]} flex-col overflow-hidden rounded-lg border border-surface2 bg-surface shadow-2xl"
       role="document"
     >
       <!-- Header -->
-      <div class="flex items-center justify-between border-b border-surface2 px-5 py-3">
+      <div class="flex shrink-0 items-center justify-between border-b border-surface2 px-5 py-3">
         <h2 class="text-sm font-semibold text-text-base">{title}</h2>
         {#if dismissible}
           <button
@@ -107,13 +115,15 @@
       </div>
 
       <!-- Body -->
-      <div class="px-5 py-4 text-sm text-text-base">
+      <div class="min-h-0 overflow-y-auto px-5 py-4 text-sm text-text-base">
         {@render children()}
       </div>
 
       <!-- Footer -->
       {#if footer}
-        <div class="flex items-center justify-end gap-2 border-t border-surface2 px-5 py-3">
+        <div
+          class="flex shrink-0 items-center justify-end gap-2 border-t border-surface2 px-5 py-3"
+        >
           {@render footer()}
         </div>
       {/if}

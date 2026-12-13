@@ -21,6 +21,8 @@ export interface SceneCuts {
   cuts: number[];
   markers: SceneMarker[];
   updatedAt: string;
+  sourceRevision?: string;
+  boundaryRevision?: string;
 }
 
 export type SceneCutJobState = 'processing' | 'done' | 'failed';
@@ -114,6 +116,10 @@ export function parseSceneCuts(body: unknown): SceneCuts | null {
     cuts,
     markers,
     updatedAt: record.updatedAt,
+    ...(typeof record.sourceRevision === 'string' ? { sourceRevision: record.sourceRevision } : {}),
+    ...(typeof record.boundaryRevision === 'string'
+      ? { boundaryRevision: record.boundaryRevision }
+      : {}),
   };
 }
 

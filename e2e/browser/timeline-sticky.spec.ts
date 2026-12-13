@@ -1,13 +1,26 @@
 import { expect } from '@playwright/test';
 import { requirement } from '../harness/requirement';
-import { openFixtureEditor } from '../harness/browser';
+import {
+  expectStableNoticeStack,
+  openFixtureEditor,
+  withBrowserResponseGates,
+} from '../harness/browser';
 
 for (const width of [1280, 390]) {
   requirement(
     `TIME-003 @browser EDIT-004 lane labels and controls stay pinned while panning at ${width}px`,
     async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
-      await openFixtureEditor(page, { layout: 'LAYOUT_5_0' });
+      await withBrowserResponseGates(1, async ([gate]) => {
+        await openFixtureEditor(page, {
+          layout: 'LAYOUT_5_0',
+          sceneCutsResponseGate: gate.promise,
+        });
+        await expect(
+          page.getByText('Set up a room to preview on your lights.', { exact: true })
+        ).toBeVisible();
+        gate.release();
+      });
       for (let i = 0; i < 8; i++)
         await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
       const viewport = page.locator('.timeline-scroll');
@@ -25,6 +38,10 @@ for (const width of [1280, 390]) {
         await headers.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().x))
       ).toEqual(before);
 
+      await expectStableNoticeStack(page, [
+        'Set up a room to preview on your lights.',
+        'No scene cuts for this movie.',
+      ]);
       await expect(page.locator('.timeline')).toHaveScreenshot(`sticky-labels-${width}.png`, {
         animations: 'disabled',
       });

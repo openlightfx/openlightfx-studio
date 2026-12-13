@@ -2,7 +2,14 @@ import { expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import { decodeTrack } from '../../src/lib/domain';
 import { requirement } from '../harness/requirement';
-import { installBackend, openFixtureEditor, lanePoint, menu } from '../harness/browser';
+import {
+  installBackend,
+  openFixtureEditor,
+  lanePoint,
+  menu,
+  withBrowserResponseGates,
+  expectStableNoticeStack,
+} from '../harness/browser';
 
 const room = {
   id: 'living',
@@ -117,7 +124,20 @@ for (const screen of ['bulbs', 'rooms', 'library', 'movie/42']) {
 requirement(
   'ED2-003 @browser SHELL-004 editor selection menus and dialogs share the neutral foundation',
   async ({ page }) => {
-    await openFixtureEditor(page);
+    const firefox = page.context().browser()?.browserType().name() === 'firefox';
+    await withBrowserResponseGates(1, async ([gate]) => {
+      await openFixtureEditor(
+        page,
+        firefox ? { roomsResponseGate: gate.promise } : { sceneCutsResponseGate: gate.promise }
+      );
+      await expect(
+        page.getByText(
+          firefox ? 'No scene cuts for this movie.' : 'Set up a room to preview on your lights.',
+          { exact: true }
+        )
+      ).toBeVisible();
+      gate.release();
+    });
     await lanePoint(page, 'Left', 0.3);
     await expect(page.getByLabel('Hex', { exact: true })).toHaveValue('ff0000');
     await expect(page.getByLabel('Keyframe time', { exact: true })).toHaveValue('00:00:03.000');
@@ -125,6 +145,10 @@ requirement(
     await expect(page.getByLabel('R', { exact: true })).toHaveValue('255');
     await expect(page.getByLabel('G', { exact: true })).toHaveValue('0');
     await expect(page.getByLabel('B', { exact: true })).toHaveValue('0');
+    const noticeMessages = firefox
+      ? ['No scene cuts for this movie.', 'Set up a room to preview on your lights.']
+      : ['Set up a room to preview on your lights.', 'No scene cuts for this movie.'];
+    await expectStableNoticeStack(page, noticeMessages);
     await expect(page).toHaveScreenshot('foundation-keyframe.png', {
       animations: 'disabled',
       mask: [page.locator('video')],
@@ -140,17 +164,65 @@ requirement(
       })
     );
     await page.getByRole('button', { name: 'File', exact: true }).click();
-    await expect(page.getByRole('menu')).toBeVisible();
+    const fileMenu = page.getByRole('menu');
+    await expect(fileMenu).toBeVisible();
+    await expect(fileMenu.getByRole('menuitem', { name: /Export/ })).toBeVisible();
+    const menuBounds = (await fileMenu.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    expect(menuBounds.x).toBeGreaterThanOrEqual(0);
+    expect(menuBounds.y).toBeGreaterThanOrEqual(0);
+    expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(viewport.width);
+    expect(menuBounds.y + menuBounds.height).toBeLessThanOrEqual(viewport.height);
+    await expect(fileMenu).toHaveScreenshot('foundation-file-menu-foreground.png', {
+      animations: 'disabled',
+    });
+    await expectStableNoticeStack(page, noticeMessages);
     await expect(page).toHaveScreenshot('foundation-file-menu.png', {
       animations: 'disabled',
       mask: [page.locator('video')],
     });
     await page.getByRole('button', { name: 'File', exact: true }).click();
     await menu(page, 'Edit', 'Track settings');
-    await expect(page.getByRole('dialog')).toBeVisible();
+    const settingsDialog = page.getByRole('dialog');
+    await expect(settingsDialog).toBeVisible();
+    await expect
+      .poll(() => settingsDialog.evaluate((node) => node.contains(document.activeElement)))
+      .toBe(true);
+    await expect(page.locator('.workspace .splitter:focus-visible')).toHaveCount(0);
+    const settingsBounds = (await settingsDialog.boundingBox())!;
+    expect(settingsBounds.x).toBeGreaterThanOrEqual(0);
+    expect(settingsBounds.y).toBeGreaterThanOrEqual(0);
+    expect(settingsBounds.x + settingsBounds.width).toBeLessThanOrEqual(viewport.width);
+    expect(settingsBounds.y + settingsBounds.height).toBeLessThanOrEqual(viewport.height);
+    await expectStableNoticeStack(page, noticeMessages);
+    const timelineScrollbar = page.getByRole('scrollbar', { name: 'Scroll timeline' });
+    await expect
+      .poll(async () => (await timelineScrollbar.boundingBox())?.width ?? 0)
+      .toBeGreaterThan(0);
+    await expect(timelineScrollbar).toHaveAttribute('aria-valuenow', '0');
     await expect(page).toHaveScreenshot('foundation-settings.png', {
       animations: 'disabled',
       mask: [page.locator('video')],
+    });
+    // Capture the complete foreground dialog at a width where fixed notices do not overlap its edge.
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await expect(settingsDialog).toBeVisible();
+    await expect
+      .poll(() => settingsDialog.evaluate((node) => node.contains(document.activeElement)))
+      .toBe(true);
+    await expectStableNoticeStack(page, noticeMessages);
+    const foregroundViewport = page.viewportSize()!;
+    const foregroundBounds = (await settingsDialog.boundingBox())!;
+    expect(foregroundBounds.x).toBeGreaterThanOrEqual(0);
+    expect(foregroundBounds.y).toBeGreaterThanOrEqual(0);
+    expect(foregroundBounds.x + foregroundBounds.width).toBeLessThanOrEqual(
+      foregroundViewport.width
+    );
+    expect(foregroundBounds.y + foregroundBounds.height).toBeLessThanOrEqual(
+      foregroundViewport.height
+    );
+    await expect(settingsDialog).toHaveScreenshot('foundation-settings-foreground.png', {
+      animations: 'disabled',
     });
   }
 );

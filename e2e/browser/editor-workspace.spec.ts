@@ -1,5 +1,9 @@
 import { expect } from '@playwright/test';
-import { openFixtureEditor } from '../harness/browser';
+import {
+  expectStableNoticeStack,
+  openFixtureEditor,
+  withBrowserResponseGates,
+} from '../harness/browser';
 import { ActiveEditorPage } from '../pages/active-editor-page';
 import { trackWithNeighboringKeys } from '../fixtures/editor';
 import { requirement } from '../harness/requirement';
@@ -8,7 +12,13 @@ requirement(
   'ED2-026 @browser optional timeline tools remain accessible without hiding lanes',
   async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 });
-    await openFixtureEditor(page);
+    await withBrowserResponseGates(1, async ([gate]) => {
+      await openFixtureEditor(page, { sceneCutsResponseGate: gate.promise });
+      await expect(
+        page.getByText('Set up a room to preview on your lights.', { exact: true })
+      ).toBeVisible();
+      gate.release();
+    });
     const area = page.getByRole('region', { name: 'Timeline scroll area' });
     const lanes = page.locator('.lane-canvas');
     await expect(lanes).toHaveCount(2);
@@ -21,6 +31,10 @@ requirement(
     await toggle.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Add Lightning effect' })).toBeVisible();
+    await expectStableNoticeStack(page, [
+      'Set up a room to preview on your lights.',
+      'No scene cuts for this movie.',
+    ]);
     await expect(page.locator('.timeline')).toHaveScreenshot('workspace-timeline-extras-open.png', {
       animations: 'disabled',
     });
@@ -38,7 +52,16 @@ requirement(
   'ED2-026 @browser workspace separators resize accessibly, persist locally, and reset without editing the document',
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
-    await openFixtureEditor(page, { track: trackWithNeighboringKeys('LAYOUT_2_0') });
+    await withBrowserResponseGates(1, async ([gate]) => {
+      await openFixtureEditor(page, {
+        track: trackWithNeighboringKeys('LAYOUT_2_0'),
+        sceneCutsResponseGate: gate.promise,
+      });
+      await expect(
+        page.getByText('Set up a room to preview on your lights.', { exact: true })
+      ).toBeVisible();
+      gate.release();
+    });
     const active = new ActiveEditorPage(page);
     await active.selectKeyframe('left', 7300);
     const inspector = page.getByRole('separator', { name: 'Inspector width' });
@@ -63,6 +86,10 @@ requirement(
       return JSON.stringify(record);
     });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await expectStableNoticeStack(page, [
+      'Set up a room to preview on your lights.',
+      'No scene cuts for this movie.',
+    ]);
     await expect(page).toHaveScreenshot('workspace-default.png', {
       fullPage: true,
       animations: 'disabled',
@@ -86,6 +113,10 @@ requirement(
     );
 
     await page.keyboard.press('End');
+    await expectStableNoticeStack(page, [
+      'Set up a room to preview on your lights.',
+      'No scene cuts for this movie.',
+    ]);
     await expect(page).toHaveScreenshot('workspace-wide-inspector.png', {
       fullPage: true,
       animations: 'disabled',
@@ -111,6 +142,10 @@ requirement(
     expect(await timeline.getAttribute('aria-valuenow')).toBe(
       await timeline.getAttribute('aria-valuemin')
     );
+    await expectStableNoticeStack(page, [
+      'Set up a room to preview on your lights.',
+      'No scene cuts for this movie.',
+    ]);
     await expect(page).toHaveScreenshot('workspace-compact-timeline.png', {
       fullPage: true,
       animations: 'disabled',

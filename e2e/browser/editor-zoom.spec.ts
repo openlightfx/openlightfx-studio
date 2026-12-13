@@ -1,11 +1,22 @@
 import { expect, test } from '@playwright/test';
-import { openFixtureEditor } from '../harness/browser';
+import {
+  expectStableNoticeStack,
+  openFixtureEditor,
+  withBrowserResponseGates,
+} from '../harness/browser';
 import { ActiveEditorPage } from '../pages/active-editor-page';
 
 test('ED2-009 @browser zoom anchors pointer, fits selection, and leaves document clean', async ({
   page,
 }) => {
-  const backend = await openFixtureEditor(page);
+  const backend = await withBrowserResponseGates(1, async ([gate]) => {
+    const backend = await openFixtureEditor(page, { sceneCutsResponseGate: gate.promise });
+    await expect(
+      page.getByText('Set up a room to preview on your lights.', { exact: true })
+    ).toBeVisible();
+    gate.release();
+    return backend;
+  });
   const originalKeyframes = backend.track.keyframes.map((frame) => [frame.id, frame.timestampMs]);
   const scroll = page.locator('.timeline-scroll');
   const lane = page.locator('.lane').first();
@@ -73,6 +84,10 @@ test('ED2-009 @browser zoom anchors pointer, fits selection, and leaves document
     laneBounds!.x + laneBounds!.width + 1
   );
   await expect(page.getByRole('button', { name: 'Fit movie' })).toBeVisible();
+  await expectStableNoticeStack(page, [
+    'Set up a room to preview on your lights.',
+    'No scene cuts for this movie.',
+  ]);
   await expect(page.locator('.timeline')).toHaveScreenshot('editor-zoom-controls.png');
   expect(backend.track.keyframes.map((frame) => [frame.id, frame.timestampMs])).toEqual(
     originalKeyframes

@@ -59,6 +59,18 @@ async function openEditor(
   await page.route('**/OpenLightFX/Studio/CanManageRooms', (route) =>
     route.fulfill({ json: { canManageRooms: true } })
   );
+  await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) =>
+    route.fulfill({
+      json: {
+        configured: false,
+        endpointConfigured: false,
+        paired: false,
+        pairingPending: false,
+        pairingExpired: false,
+        pairingState: 'none',
+      },
+    })
+  );
   await page.route('**/OpenLightFX/Studio/Rooms/*/Routing', async (route) => {
     const requestChannels = route.request().postDataJSON().channels as Array<{
       id: string;
@@ -99,6 +111,27 @@ async function openEditor(
         else video.addEventListener('loadeddata', () => resolve(), { once: true });
       })
   );
+}
+
+async function saveTrackForSceneTest(page, updatedAt = '2026-12-10T18:00:00.0000000Z') {
+  let trackBytes: Buffer | null = null;
+  const summary = { trackId: 'clip-short', title: 'Clip Short lighting', itemId: 'm1', updatedAt };
+  await page.route('**/OpenLightFX/Studio/Tracks?*', (route) =>
+    route.fulfill({ json: trackBytes ? [summary] : [] })
+  );
+  await page.route('**/OpenLightFX/Studio/Tracks/*', async (route) => {
+    if (route.request().method() === 'PUT') {
+      trackBytes = Buffer.from((await route.request().postDataBuffer()) ?? Buffer.alloc(0));
+      return route.fulfill({ json: { updatedAt } });
+    }
+    if (trackBytes)
+      return route.fulfill({ body: trackBytes, contentType: 'application/octet-stream' });
+    return route.fulfill({ status: 404, body: 'Track not found' });
+  });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  expect(trackBytes?.length).toBeGreaterThan(0);
+  return { trackId: summary.trackId, updatedAt };
 }
 
 async function addKeyframe(page, channel = 'Left') {
@@ -784,6 +817,2122 @@ async function fileMenu(page, item: string) {
   await page.getByRole('button', { name: 'File', exact: true }).click();
   await page.getByRole('menuitem', { name: new RegExp(item) }).click();
 }
+
+const illuminationSourceRevision = 'a'.repeat(64);
+const illuminationBoundaryRevision = 'b'.repeat(64);
+
+function sceneCutsFixture() {
+  return {
+    itemId: 'm1',
+    status: 'ready',
+    detector: { name: 'ContentDetector', threshold: 27, fps: 24, minSceneLen: 15 },
+    durationSeconds: 10,
+    cuts: [],
+    markers: [],
+    updatedAt: 'cuts-v1',
+    sourceRevision: illuminationSourceRevision,
+    boundaryRevision: illuminationBoundaryRevision,
+  };
+}
+
+function illuminationJobFixture(
+  request: any,
+  id: string,
+  status: string,
+  overrides: Record<string, unknown> = {}
+) {
+  const selectedScenes = request.selectedScenes;
+  return {
+    id,
+    itemId: request.itemId,
+    status,
+    state: status,
+    error: '',
+    workerStatus: status,
+    resultAvailable: false,
+    scenes: {
+      total: selectedScenes.length,
+      resolved: status === 'completed' ? selectedScenes.length : 0,
+      unresolved: status === 'completed' ? 0 : selectedScenes.length,
+    },
+    errorCode: status === 'failed' ? 'worker_unpaired' : '',
+    message:
+      status === 'failed'
+        ? 'No paired LiMo worker is configured; no inference was submitted.'
+        : `Job ${status}.`,
+    boundaryFingerprint: 'fingerprint-v1',
+    sourceRevision: request.expectedSourceRevision,
+    boundaryRevision: request.expectedBoundaryRevision,
+    plannerVersion: 'planner-v1',
+    layout: request.layout,
+    trackId: request.trackId,
+    trackRevision: request.trackRevision,
+    intent: request.intent,
+    createdAt: '2026-12-10T18:00:00Z',
+    selectedScenes,
+    ...overrides,
+  };
+}
+
+function reviewDraftFixture(
+  request: any,
+  options: {
+    sourceRevision?: string;
+    malformed?: boolean;
+    partial?: boolean;
+    reviewOnly?: boolean;
+    supportRanges?: Array<{ startMs: number; endMs: number; reason: string }>;
+    unresolvedRanges?: Array<{ startMs: number; endMs: number; reason: string }>;
+    keyframes: unknown[];
+  }
+) {
+  const selectedScenes = request.selectedScenes as Array<{ startMs: number; endMs: number }>;
+  return {
+    reviewState: 'scene-evidence',
+    applyAllowed: false,
+    applyEligible: false,
+    partialOptInRequired: options.partial ?? options.reviewOnly ?? false,
+    intent: 'private',
+    warning: 'Controlled test draft; not produced by model inference.',
+    itemId: request.itemId,
+    trackId: request.trackId,
+    trackRevision: request.trackRevision,
+    layout: request.layout,
+    sourceRevision: options.sourceRevision ?? request.expectedSourceRevision,
+    boundaryRevision: request.expectedBoundaryRevision,
+    profileId: 'controlled-fixture',
+    modelManifestDigest: 'manifest-test',
+    inputHdr: false,
+    inputColorTransfer: 'bt709',
+    inputToneMap: 'none',
+    artifactSha256: 'artifact-test',
+    projectionVersion: 'projection-test',
+    bakeVersion: 'bake-test',
+    selectionReason: 'mock result fixture',
+    selectedScenes,
+    supportedRangesMs:
+      options.supportRanges ??
+      selectedScenes.map((scene) => ({ ...scene, reason: 'controlled support window' })),
+    coverage: selectedScenes.map((scene) => ({
+      ...scene,
+      status: options.partial || options.reviewOnly ? 'partial' : 'worker-reported',
+      reason:
+        options.partial || options.reviewOnly ? 'partial fixture coverage' : 'covered fixture',
+    })),
+    unresolvedRanges:
+      options.unresolvedRanges ??
+      (options.partial
+        ? [
+            {
+              startMs: selectedScenes[0].startMs + 5000,
+              endMs: selectedScenes[0].startMs + 6000,
+              reason: 'fixture unresolved interval',
+            },
+          ]
+        : options.reviewOnly
+          ? [
+              {
+                startMs: selectedScenes[0].startMs,
+                endMs: selectedScenes[0].endMs,
+                reason: 'sparse observed support',
+              },
+            ]
+          : []),
+    workerUnresolvedRangesMs: [],
+    generatedKeyframes: options.keyframes,
+    resultRevision: 'fixture-result-v1',
+    ...(options.malformed ? { coverage: [] } : {}),
+  };
+}
+
+function reviewResultFixture(
+  request: any,
+  details: any[],
+  options: {
+    jobId?: string;
+    message?: string;
+    applyEligible?: boolean;
+    reviewState?: string;
+    supportedRangesMs?: Array<{ startMs: number; endMs: number; reason: string }>;
+    unresolvedRanges?: Array<{ startMs: number; endMs: number; reason: string }>;
+    generatedKeyframes?: unknown[];
+  } = {}
+) {
+  const selectedScenes = request.selectedScenes as Array<{ startMs: number; endMs: number }>;
+  const supportedRangesMs =
+    options.supportedRangesMs ?? details.flatMap((detail) => detail.supportedRangesMs);
+  const unresolvedRanges =
+    options.unresolvedRanges ?? details.flatMap((detail) => detail.unresolvedRanges);
+  const applyEligible = options.applyEligible ?? true;
+  const partialOptInRequired =
+    unresolvedRanges.length > 0 || details.some((detail) => detail.partialOptInRequired);
+  const result = {
+    reviewState:
+      options.reviewState ??
+      (applyEligible ? (partialOptInRequired ? 'ready_partial' : 'ready') : 'review_only'),
+    applyAllowed: applyEligible,
+    applyEligible,
+    partialOptInRequired,
+    warning: 'Controlled merged result; Studio applies only the merged supported ranges.',
+    itemId: request.itemId,
+    trackId: request.trackId,
+    trackRevision: request.trackRevision,
+    intent: request.intent,
+    layout: request.layout,
+    sourceRevision: details[0]?.sourceRevision ?? request.expectedSourceRevision,
+    boundaryRevision: details[0]?.boundaryRevision ?? request.expectedBoundaryRevision,
+    profileId: 'controlled-fixture',
+    modelManifestDigest: 'manifest-test',
+    inputHdr: false,
+    inputColorTransfer: 'bt709',
+    inputToneMap: 'none',
+    selectedScenes,
+    coverage: selectedScenes.map((scene) => ({
+      ...scene,
+      status: partialOptInRequired ? 'partial' : 'covered',
+      reason: partialOptInRequired ? 'supported evidence windows leave gaps' : 'complete coverage',
+    })),
+    supportedRangesMs,
+    workerUnresolvedRangesMs: details.flatMap((detail) => detail.workerUnresolvedRangesMs ?? []),
+    unresolvedRanges,
+    generatedKeyframes:
+      options.generatedKeyframes ?? details.flatMap((detail) => detail.generatedKeyframes),
+    sceneDetails: details,
+    resultRevision: 'merged-controlled-result-v1',
+  };
+  return {
+    jobId: options.jobId ?? '',
+    applyContractVersion: 1,
+    applyEligible,
+    available: true,
+    errorCode: '',
+    message: options.message ?? 'Controlled completed merged result.',
+    result,
+    scenes: details,
+  };
+}
+
+requirement(
+  'ILLUM-006 @browser selected scene job reports worker failure without changing the track',
+  async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window.crypto, 'randomUUID', { configurable: true, value: undefined });
+      Object.defineProperty(window.crypto, 'subtle', { configurable: true, value: undefined });
+    });
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'ready',
+          canSubmit: true,
+          profiles: ['selected-scene'],
+        },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    const submitted: unknown[] = [];
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', async (route) => {
+      const body = route.request().postDataJSON();
+      submitted.push(body);
+      if (submitted.length === 1)
+        return route.fulfill({
+          status: 503,
+          json: { message: 'Temporary response loss; retry safely.' },
+        });
+      if (submitted.length === 2)
+        return route.fulfill({ status: 429, json: { message: 'Rate limited; retry shortly.' } });
+      if (submitted.length === 3)
+        return route.fulfill({ status: 401, json: { message: 'Emby authorization expired.' } });
+      if (submitted.length === 4)
+        return route.fulfill({
+          status: 403,
+          json: { message: 'Admin authorization is unavailable.' },
+        });
+      return route.fulfill({
+        json: { job: illuminationJobFixture(body, 'job-illum-1', 'failed') },
+      });
+    });
+    await openEditor(page);
+    const savedTrack = await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByRole('group', { name: 'Scenes to analyze' })).toBeVisible();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.getByText(/Temporary response loss/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel('Track title')).toHaveValue('Clip Short lighting');
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByText('Submission response not confirmed')).toBeVisible();
+    await page.getByRole('button', { name: 'Retry \/ recover submission' }).last().click();
+    await expect(page.locator('.worker-error')).toContainText('Rate limited; retry shortly.');
+    await expect(page.getByText('Submission response not confirmed')).toBeVisible();
+    const pendingAfterRateLimit = await page.evaluate(
+      () =>
+        Object.entries(localStorage).find(([key]) =>
+          key.startsWith('openlightfx.scene-illumination.pending.v1:')
+        )?.[1] ?? null
+    );
+    expect(pendingAfterRateLimit).toBeTruthy();
+    await page.getByRole('button', { name: 'Retry \/ recover submission' }).last().click();
+    await expect(page.locator('.worker-error')).toContainText('Emby authorization expired');
+    await expect(page.getByText('Submission response not confirmed')).toBeVisible();
+    const pendingAfterUnauthorized = await page.evaluate(
+      () =>
+        Object.entries(localStorage).find(([key]) =>
+          key.startsWith('openlightfx.scene-illumination.pending.v1:')
+        )?.[1] ?? null
+    );
+    expect(pendingAfterUnauthorized).toBeTruthy();
+    await page.getByRole('button', { name: 'Retry \/ recover submission' }).last().click();
+    await expect(page.locator('.worker-error')).toContainText('Admin authorization is unavailable');
+    await expect(page.getByText('Submission response not confirmed')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Retry \/ recover submission' }).last()
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Retry \/ recover submission' }).last().click();
+    await expect(page.getByText('Job failed')).toBeVisible();
+    await expect(page.locator('.worker-error')).toContainText(
+      'No paired LiMo worker is configured'
+    );
+    expect(submitted).toHaveLength(5);
+    expect(submitted[0]).toEqual(submitted[1]);
+    expect(submitted[1]).toEqual(submitted[2]);
+    expect(submitted[2]).toEqual(submitted[3]);
+    expect(submitted[3]).toEqual(submitted[4]);
+    const request = submitted[0] as Record<string, unknown>;
+    expect(Object.keys(request).sort()).toEqual(
+      [
+        'expectedBoundaryRevision',
+        'expectedSourceRevision',
+        'idempotencyKey',
+        'intent',
+        'itemId',
+        'layout',
+        'selectedScenes',
+        'trackId',
+        'trackRevision',
+      ].sort()
+    );
+    expect(request).toMatchObject({
+      itemId: 'm1',
+      trackId: savedTrack.trackId,
+      trackRevision: savedTrack.updatedAt,
+      intent: 'private',
+      expectedSourceRevision: illuminationSourceRevision,
+      expectedBoundaryRevision: illuminationBoundaryRevision,
+      layout: 'LAYOUT_2_0',
+      selectedScenes: [{ startMs: 0, endMs: 10000 }],
+    });
+    expect(request.trackId).toBe(savedTrack.trackId);
+    expect(request.trackRevision).toBe(savedTrack.updatedAt);
+    expect(request.idempotencyKey).toMatch(/^[0-9a-f]{32}$/);
+    await page.getByRole('button', { name: 'Screen zones' }).click();
+    await expect(page.getByText(/The preview is taken around/)).toBeVisible();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser late POST response for another movie cannot replace its current job state',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m2', (route) =>
+      route.fulfill({
+        json: { itemId: 'm2', name: 'Next Movie', year: 2021, runtimeMs: 10000, posterUrl: '' },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m2/MediaInfo', (route) =>
+      route.fulfill({ json: mediaInfo })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m2/SceneCuts', (route) =>
+      route.fulfill({ json: { ...sceneCutsFixture(), itemId: 'm2' } })
+    );
+    let releasePost!: () => void;
+    let markPostStarted!: () => void;
+    const postGate = new Promise<void>((resolve) => (releasePost = resolve));
+    const postStarted = new Promise<void>((resolve) => (markPostStarted = resolve));
+    let requestBody: any;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', async (route) => {
+      requestBody = route.request().postDataJSON();
+      markPostStarted();
+      await postGate;
+      return route.fulfill({
+        json: { job: illuminationJobFixture(requestBody, 'late-job-m1', 'preparing') },
+      });
+    });
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await postStarted;
+    await page.evaluate(() => {
+      location.hash = '#/edit/m2/new';
+    });
+    await expect(page.getByLabel('Track title')).toHaveValue('Next Movie lighting');
+    releasePost();
+    await expect(page.getByText('Job preparing', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Cancel job' })).toHaveCount(0);
+    expect(requestBody.itemId).toBe('m1');
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser late cancellation response for another movie cannot replace current job state',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m2', (route) =>
+      route.fulfill({
+        json: { itemId: 'm2', name: 'Next Movie', year: 2021, runtimeMs: 10000, posterUrl: '' },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m2/MediaInfo', (route) =>
+      route.fulfill({ json: mediaInfo })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m2/SceneCuts', (route) =>
+      route.fulfill({ json: { ...sceneCutsFixture(), itemId: 'm2' } })
+    );
+    let body: any;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', (route) => {
+      body = route.request().postDataJSON();
+      return route.fulfill({
+        json: { job: illuminationJobFixture(body, 'cancel-late-job-m1', 'preparing') },
+      });
+    });
+    let releaseDelete!: () => void;
+    let markDeleteStarted!: () => void;
+    const deleteGate = new Promise<void>((resolve) => (releaseDelete = resolve));
+    const deleteStarted = new Promise<void>((resolve) => (markDeleteStarted = resolve));
+    await page.route(
+      '**/OpenLightFX/Studio/SceneIllumination/cancel-late-job-m1',
+      async (route) => {
+        if (route.request().method() !== 'DELETE')
+          return route.fulfill({
+            json: { job: illuminationJobFixture(body, 'cancel-late-job-m1', 'preparing') },
+          });
+        markDeleteStarted();
+        await deleteGate;
+        return route.fulfill({
+          json: { job: illuminationJobFixture(body, 'cancel-late-job-m1', 'canceled') },
+        });
+      }
+    );
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.getByRole('button', { name: 'Cancel job' })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel job' }).click();
+    await deleteStarted;
+    await page.evaluate(() => (location.hash = '#/edit/m2/new'));
+    await expect(page.getByLabel('Track title')).toHaveValue('Next Movie lighting');
+    releaseDelete();
+    await expect(page.getByText('Job canceled', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Cancel job' })).toHaveCount(0);
+    expect(body.itemId).toBe('m1');
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser polls real nonterminal states and recovers transient poll and cancel failures',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'ready',
+          canSubmit: true,
+          profiles: ['selected-scene'],
+        },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    let body: any;
+    let reads = 0;
+    let deleteCount = 0;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', async (route) => {
+      body = route.request().postDataJSON();
+      return route.fulfill({
+        json: { job: illuminationJobFixture(body, 'job-illum-2', 'preparing') },
+      });
+    });
+    await page.route('**/OpenLightFX/Studio/SceneIllumination/job-illum-2', async (route) => {
+      if (route.request().method() === 'DELETE') {
+        deleteCount++;
+        if (deleteCount === 1)
+          return route.fulfill({
+            status: 409,
+            json: { message: 'Worker cancellation is not confirmed yet.' },
+          });
+        return route.fulfill({
+          json: { job: illuminationJobFixture(body, 'job-illum-2', 'canceling') },
+        });
+      }
+      reads++;
+      if (reads === 1)
+        return route.fulfill({ status: 503, json: { message: 'Temporary polling failure.' } });
+      if (reads === 2)
+        return route.fulfill({
+          json: { job: illuminationJobFixture(body, 'job-illum-2', 'inference') },
+        });
+      if (reads === 3 || reads === 4)
+        return route.fulfill({
+          json: { job: illuminationJobFixture(body, 'job-illum-2', 'reconstructing') },
+        });
+      return route.fulfill({
+        json: {
+          job: illuminationJobFixture(body, 'job-illum-2', 'canceled', {
+            message: 'Cancellation acknowledged.',
+          }),
+        },
+      });
+    });
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.getByText('Job preparing', { exact: true })).toBeVisible();
+    await expect(page.locator('.worker-error')).toContainText('Temporary polling failure');
+    await expect(page.getByText('Job inference', { exact: true })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Job reconstructing', { exact: true })).toBeVisible({
+      timeout: 10000,
+    });
+    await page.getByRole('button', { name: 'Cancel job' }).click();
+    await expect(page.locator('.worker-error')).toContainText('cancellation is not confirmed');
+    await expect(page.getByRole('button', { name: 'Cancel job' })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel job' }).click();
+    await expect(page.getByText('Cancellation requested; waiting for the worker')).toBeVisible();
+    await expect(page.getByText('Job canceled')).toBeVisible({ timeout: 10000 });
+    expect(body).toMatchObject({
+      expectedSourceRevision: illuminationSourceRevision,
+      expectedBoundaryRevision: illuminationBoundaryRevision,
+      layout: 'LAYOUT_2_0',
+      selectedScenes: [{ startMs: 0, endMs: 10000 }],
+    });
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser unpaired worker shows reason and prevents accidental submission',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'unpaired',
+          canSubmit: false,
+          reason: 'No worker is configured.',
+        },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByText('Worker: No worker is configured.')).toBeVisible();
+    await expect(page.getByLabel('Local worker address')).toBeVisible();
+    await expect(page.getByLabel('Short-lived bootstrap code')).toBeVisible();
+    await expect(page.locator('.worker-setup')).toContainText(
+      'not cryptographic proof or transport protection'
+    );
+    await expect(page.getByRole('button', { name: 'Analyze selected scenes' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Screen zones' }).click();
+    await expect(page.getByText(/The preview is taken around/)).toBeVisible();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser definite stale-boundary rejection clears request and requires scene replanning',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    let rejectedOnce = false;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) => {
+      if (!rejectedOnce) return route.fulfill({ json: sceneCutsFixture() });
+      return route.fulfill({
+        json: {
+          ...sceneCutsFixture(),
+          updatedAt: '2026-12-10T18:01:00Z',
+          cuts: [5],
+          markers: [{ id: 'cut-5000', timeMs: 5000, kind: 'detected', label: '' }],
+          boundaryRevision: 'c'.repeat(64),
+        },
+      });
+    });
+    const attempts: any[] = [];
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', (route) => {
+      const body = route.request().postDataJSON();
+      attempts.push(body);
+      if (attempts.length === 1) {
+        rejectedOnce = true;
+        return route.fulfill({
+          status: 409,
+          json: { message: 'Scene boundaries changed; refresh and reselect scenes.' },
+        });
+      }
+      return route.fulfill({
+        json: { job: illuminationJobFixture(body, 'job-replanned-1', 'failed') },
+      });
+    });
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /Scene 1: 0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.locator('.worker-error')).toContainText('definitively rejected');
+    await expect(
+      page.getByRole('checkbox', { name: /Scene 1: 0:00:00\.000 – 0:00:05\.000/ })
+    ).toBeVisible();
+    await page.getByRole('checkbox', { name: /Scene 1: 0:00:00\.000 – 0:00:05\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.getByText('Job failed')).toBeVisible();
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0].idempotencyKey).not.toBe(attempts[1].idempotencyKey);
+    expect(attempts[1].expectedBoundaryRevision).toBe('c'.repeat(64));
+    expect(attempts[1].selectedScenes).toEqual([{ startMs: 0, endMs: 5000 }]);
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser saved job recovery and cancellation remain available with stale scenes',
+  async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'openlightfx.scene-illumination.job.v1:m1',
+        JSON.stringify({
+          jobId: 'job-restore-1',
+          trackId: 'clip-short',
+          trackRevision: '2026-12-10T18:00:00.0000000Z',
+          localTrackRevision: 'local-revision',
+        })
+      );
+    });
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'offline',
+          canSubmit: false,
+          reason: 'Worker is offline.',
+        },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: { ...sceneCutsFixture(), status: 'stale' } })
+    );
+    const request = {
+      itemId: 'm1',
+      trackId: 'clip-short',
+      trackRevision: '2026-12-10T18:00:00.0000000Z',
+      expectedSourceRevision: illuminationSourceRevision,
+      expectedBoundaryRevision: illuminationBoundaryRevision,
+      layout: 'LAYOUT_2_0',
+      intent: 'private',
+      selectedScenes: [{ startMs: 0, endMs: 10000 }],
+    };
+    let statusReads = 0;
+    await page.route('**/OpenLightFX/Studio/SceneIllumination/job-restore-1', (route) => {
+      if (route.request().method() === 'DELETE')
+        return route.fulfill({
+          json: {
+            job: illuminationJobFixture(request, 'job-restore-1', 'canceled', {
+              cancellationAcknowledged: true,
+            }),
+          },
+        });
+      statusReads++;
+      if (statusReads === 1)
+        return route.fulfill({ status: 503, json: { message: 'Temporary restore failure.' } });
+      return route.fulfill({
+        json: { job: illuminationJobFixture(request, 'job-restore-1', 'queued') },
+      });
+    });
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByText('Saved server job status is not loaded')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cancel saved job' })).toBeVisible();
+    await page.getByRole('button', { name: 'Refresh job status' }).click();
+    await expect(page.getByText('Job queued', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel job' }).click();
+    await expect(page.getByText('Job canceled', { exact: true })).toBeVisible();
+    expect(statusReads).toBe(2);
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser the 100-scene job cap preserves selection and blocks oversized submission',
+  async ({ page }) => {
+    const cuts = Array.from({ length: 100 }, (_, index) => (index + 1) * 0.099);
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: { ...sceneCutsFixture(), cuts } })
+    );
+    let submissions = 0;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', (route) => {
+      submissions++;
+      return route.fulfill({
+        status: 500,
+        json: { message: 'Unexpected submit past the local cap.' },
+      });
+    });
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    const sceneChoices = page.locator('.scene-select input[type="checkbox"]');
+    await expect(sceneChoices).toHaveCount(101);
+    for (let index = 0; index < 101; index++) await sceneChoices.nth(index).check();
+    await expect(page.getByText('101 selected · maximum 100 scenes per job.')).toBeVisible();
+    await expect(
+      page
+        .locator('.worker-error')
+        .filter({ hasText: 'Reduce this selection to 100 scenes or fewer' })
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Analyze selected scenes' })).toBeDisabled();
+    expect(submissions).toBe(0);
+    await sceneChoices.nth(100).uncheck();
+    await expect(page.getByText('100 selected · maximum 100 scenes per job.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Analyze selected scenes' })).toBeEnabled();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser pairing confirms worker identity and revokes without exposing credentials',
+  async ({ page }) => {
+    await openEditor(page);
+    let configured = false;
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: configured
+          ? {
+              protocolVersion: 1,
+              engineState: 'ready',
+              canSubmit: true,
+              worker: {
+                workerId: 'worker-uuid-1',
+                name: 'Local LiMo',
+                workerFingerprint: 'uuid-fingerprint-test',
+                protocolVersion: '2',
+                fingerprintNote: 'informational only',
+              },
+            }
+          : {
+              protocolVersion: 1,
+              engineState: 'unpaired',
+              canSubmit: false,
+              reason: 'No optional LiMo worker is configured.',
+            },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) => {
+      if (route.request().method() === 'DELETE') {
+        configured = false;
+        return route.fulfill({
+          json: {
+            configured: false,
+            endpointConfigured: true,
+            paired: false,
+            pairingPending: false,
+            workerRevoked: true,
+          },
+        });
+      }
+      return route.fulfill({
+        json: {
+          configured,
+          endpointConfigured: configured,
+          paired: configured,
+          pairingPending: false,
+          pairingExpired: false,
+          pairingState: configured ? 'confirmed' : 'none',
+          ...(configured
+            ? {
+                baseUrl: 'http://127.0.0.1:9201',
+                worker: {
+                  workerId: 'worker-uuid-1',
+                  workerFingerprint: 'uuid-fingerprint-test',
+                  protocolVersion: '2',
+                },
+              }
+            : {}),
+        },
+      });
+    });
+    const pairBodies: unknown[] = [];
+    let pairCalls = 0;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', (route) => {
+      pairBodies.push(route.request().postDataJSON());
+      pairCalls++;
+      return route.fulfill({
+        json: {
+          pairingId: pairCalls === 1 ? 'pair-cancel' : 'pair-123',
+          workerId: 'worker-uuid-1',
+          workerFingerprint: 'uuid-fingerprint-test',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      });
+    });
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/pair-cancel', (route) =>
+      route.request().method() === 'DELETE'
+        ? route.fulfill({
+            json: {
+              pairingId: 'pair-cancel',
+              canceled: true,
+              workerRevoked: true,
+              errorCode: '',
+              message: 'Pending pairing was canceled and its worker credential revoked.',
+            },
+          })
+        : route.fulfill({ status: 404 })
+    );
+    let confirmationBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/pair-123/Confirm', (route) => {
+      confirmationBody = route.request().postDataJSON();
+      configured = true;
+      return route.fulfill({
+        json: {
+          paired: true,
+          workerId: 'worker-uuid-1',
+          workerFingerprint: 'uuid-fingerprint-test',
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByLabel('Local worker address').fill('http://127.0.0.1:9201');
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-9876');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.getByText('Worker ID: worker-uuid-1')).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.pending-pairing.v1')
+      )
+    ).not.toContain('ONE-TIME-9876');
+    await page.getByRole('button', { name: 'Cancel pairing' }).click();
+    await expect(
+      page.getByText('Pending pairing was canceled and its worker credential revoked.')
+    ).toBeVisible();
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-9876');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.getByText('Worker ID: worker-uuid-1')).toBeVisible();
+    await expect(page.getByText(/not cryptographic proof or transport protection/)).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm this worker' }).click();
+    await expect(page.getByText(/Worker identity worker-uuid-1 was confirmed/)).toBeVisible();
+    expect(pairBodies).toEqual([
+      { baseUrl: 'http://127.0.0.1:9201', bootstrapCode: 'ONE-TIME-9876' },
+      { baseUrl: 'http://127.0.0.1:9201', bootstrapCode: 'ONE-TIME-9876' },
+    ]);
+    expect(confirmationBody).toEqual({
+      workerId: 'worker-uuid-1',
+      workerFingerprint: 'uuid-fingerprint-test',
+    });
+    await expect(page.getByLabel('Short-lived bootstrap code')).toHaveCount(0);
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.pending-pairing.v1')
+      )
+    ).toBeNull();
+    await expect(page.getByText('Worker: Worker is ready.', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Revoke worker connection…' }).click();
+    await page.getByRole('button', { name: 'Yes, revoke worker' }).click();
+    await expect(
+      page.getByText('The plugin reports that the worker pairing was revoked.')
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pair optional worker' })).toBeVisible();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser local forget warns across restart and replacement pairing that the old worker remains authorized',
+  async ({ page }) => {
+    await openEditor(page);
+    const warning =
+      'The old worker may still accept its credential; delayed confirmation may still activate it, and already-submitted work may continue. Local forget does not fence worker requests. Secure or retire that worker.';
+    let localForgotten = false;
+    let replacementPaired = false;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) => {
+      if (route.request().method() === 'DELETE')
+        return route.fulfill({
+          status: 409,
+          json: {
+            message: 'Old worker identity is no longer reachable; revocation was not confirmed.',
+          },
+        });
+      if (replacementPaired)
+        return route.fulfill({
+          json: {
+            configured: true,
+            endpointConfigured: true,
+            paired: true,
+            pairingPending: false,
+            pairingState: 'confirmed',
+            pairingLifecycleState: 'paired',
+            localPairingForgotten: true,
+            workerRevocationUnconfirmed: true,
+            workerRevocationWarning: warning,
+            errorCode: 'worker_revocation_unconfirmed',
+            worker: {
+              workerId: 'replacement-worker',
+              workerFingerprint: 'replacement-fingerprint',
+              protocolVersion: '2',
+            },
+          },
+        });
+      if (localForgotten)
+        return route.fulfill({
+          json: {
+            configured: false,
+            endpointConfigured: false,
+            paired: false,
+            pairingPending: false,
+            pairingState: '',
+            pairingLifecycleState: 'none',
+            localPairingForgotten: true,
+            workerRevocationUnconfirmed: true,
+            workerRevocationWarning: warning,
+            errorCode: 'worker_revocation_unconfirmed',
+            workerRevoked: false,
+          },
+        });
+      return route.fulfill({
+        json: {
+          configured: true,
+          endpointConfigured: true,
+          paired: true,
+          pairingPending: false,
+          pairingState: 'confirmed',
+          pairingLifecycleState: 'paired',
+          worker: {
+            workerId: 'old-worker',
+            workerFingerprint: 'old-worker-fingerprint',
+            protocolVersion: '2',
+          },
+        },
+      });
+    });
+    let forgetBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker/Forget', (route) => {
+      forgetBody = route.request().postDataJSON();
+      localForgotten = true;
+      return route.fulfill({
+        json: {
+          configured: false,
+          endpointConfigured: false,
+          paired: false,
+          pairingPending: false,
+          pairingState: '',
+          pairingLifecycleState: 'none',
+          errorCode: 'worker_revocation_unconfirmed',
+          bootstrapCodeAvailable: false,
+          localPairingForgotten: true,
+          workerRevocationUnconfirmed: true,
+          workerRevocationWarning: warning,
+          workerRevoked: false,
+          message: warning,
+        },
+      });
+    });
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', (route) =>
+      route.fulfill({
+        json: {
+          pairingId: 'replacement-pair',
+          workerId: 'replacement-worker',
+          workerFingerprint: 'replacement-fingerprint',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          fingerprintNote: 'UUID-derived hint only.',
+        },
+      })
+    );
+    await page.route(
+      '**/OpenLightFX/Studio/Illumination/Pair/replacement-pair/Confirm',
+      (route) => {
+        replacementPaired = true;
+        return route.fulfill({
+          json: {
+            paired: true,
+            workerId: 'replacement-worker',
+            workerFingerprint: 'replacement-fingerprint',
+          },
+        });
+      }
+    );
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: replacementPaired ? 'ready' : 'unpaired',
+          canSubmit: replacementPaired,
+          reason: replacementPaired ? 'Worker is ready.' : 'No worker is paired.',
+          ...(replacementPaired
+            ? {
+                worker: {
+                  workerId: 'replacement-worker',
+                  name: 'Replacement worker',
+                  workerFingerprint: 'replacement-fingerprint',
+                  protocolVersion: '2',
+                },
+              }
+            : {}),
+        },
+      })
+    );
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByText('Worker registered at the configured local address')).toBeVisible();
+    await page.getByRole('button', { name: 'Revoke worker connection…' }).click();
+    await page.getByRole('button', { name: 'Yes, revoke worker' }).click();
+    await expect(page.locator('.worker-error')).toContainText('revocation was not confirmed');
+    await page.getByRole('button', { name: 'Forget local pairing…' }).click();
+    await expect(page.locator('.worker-error[role="alert"]').last()).toContainText(
+      'old worker may still accept it'
+    );
+    await page.getByRole('button', { name: 'Keep local pairing' }).click();
+    await expect(page.getByRole('button', { name: 'Forget local pairing…' })).toBeVisible();
+    expect(forgetBody).toBeUndefined();
+    await page.getByRole('button', { name: 'Forget local pairing…' }).click();
+    await page.getByRole('button', { name: 'Forget locally (no remote revoke)' }).click();
+    await expect(page.locator('.worker-error[role="alert"]').first()).toContainText(
+      'already-submitted work may continue'
+    );
+    await expect(page.getByRole('button', { name: 'Pair optional worker' })).toBeVisible();
+    await page.getByLabel('Local worker address').fill('http://127.0.0.1:9201');
+    await page.getByLabel('Short-lived bootstrap code').fill('REPLACEMENT-CODE');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.getByText('Worker ID: replacement-worker')).toBeVisible();
+    await page.getByRole('button', { name: 'Confirm this worker' }).click();
+    const workerSetup = page.getByRole('region', { name: 'Optional worker setup' });
+    const revocationWarning = workerSetup.getByRole('alert').first();
+    await expect(revocationWarning).toContainText('Warning: worker revocation is unconfirmed.');
+    await expect(revocationWarning).toContainText('already-submitted work may continue');
+    await expect(revocationWarning).toHaveCSS('color', 'rgb(255, 150, 150)');
+    await expect(revocationWarning).toHaveCSS('border-left-color', 'rgb(255, 150, 150)');
+    await workerSetup.scrollIntoViewIfNeeded();
+    const warningBounds = await revocationWarning.boundingBox();
+    const viewport = page.viewportSize();
+    expect(warningBounds).not.toBeNull();
+    expect(viewport).not.toBeNull();
+    expect(warningBounds!.x).toBeGreaterThanOrEqual(0);
+    expect(warningBounds!.y).toBeGreaterThanOrEqual(0);
+    expect(warningBounds!.x + warningBounds!.width).toBeLessThanOrEqual(viewport!.width);
+    expect(warningBounds!.y + warningBounds!.height).toBeLessThanOrEqual(viewport!.height);
+    await expect(workerSetup).toHaveScreenshot('illumination-worker-revocation-warning.png');
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.unconfirmed-worker-revocation.v1')
+      )
+    ).toBe('unconfirmed');
+    await page.reload();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.locator('.worker-error[role="alert"]').first()).toContainText(
+      'already-submitted work may continue'
+    );
+    expect(forgetBody).toEqual({ confirm: true });
+    await expect(
+      page.getByText('The plugin reports that the worker pairing was revoked.')
+    ).toHaveCount(0);
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser worker loss during pending pairing exposes deliberate local-forget recovery',
+  async ({ page }) => {
+    await openEditor(page);
+    let pending = false;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) =>
+      route.fulfill({
+        json: pending
+          ? {
+              configured: false,
+              endpointConfigured: true,
+              paired: false,
+              pairingPending: true,
+              pairingId: 'lost-worker-pair',
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              pairingState: 'pending',
+              pairingLifecycleState: 'pending',
+              worker: {
+                workerId: 'lost-worker',
+                workerFingerprint: 'lost-worker-hint',
+                protocolVersion: '2',
+              },
+            }
+          : {
+              configured: false,
+              endpointConfigured: false,
+              paired: false,
+              pairingPending: false,
+              pairingState: 'none',
+            },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', (route) => {
+      pending = true;
+      return route.fulfill({
+        json: {
+          pairingId: 'lost-worker-pair',
+          workerId: 'lost-worker',
+          workerFingerprint: 'lost-worker-hint',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          fingerprintNote: 'Comparison hint only.',
+        },
+      });
+    });
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/lost-worker-pair', (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          canceled: false,
+          workerRevoked: false,
+          errorCode: 'worker_unreachable',
+          message: 'The worker was lost and cancellation could not be confirmed.',
+        },
+      })
+    );
+    let forgetBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker/Forget', (route) => {
+      forgetBody = route.request().postDataJSON();
+      pending = false;
+      return route.fulfill({
+        json: {
+          configured: false,
+          endpointConfigured: false,
+          paired: false,
+          pairingPending: false,
+          localPairingForgotten: true,
+          workerRevocationUnconfirmed: true,
+          workerRevocationWarning:
+            'The old worker may still accept its credential; delayed confirmation may still activate it, and already-submitted work may continue.',
+          workerRevoked: false,
+          errorCode: 'worker_revocation_unconfirmed',
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByLabel('Local worker address').fill('http://127.0.0.1:9201');
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-LOST-WORKER');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.getByText('Worker ID: lost-worker')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel pairing' }).click();
+    await expect(page.getByRole('button', { name: 'Forget local pairing…' })).toBeVisible();
+    await page.getByRole('button', { name: 'Forget local pairing…' }).click();
+    await expect(page.locator('.worker-error[role="alert"]').last()).toContainText(
+      'does NOT revoke the credential at the worker'
+    );
+    await page.getByRole('button', { name: 'Forget locally (no remote revoke)' }).click();
+    await expect(page.getByText(/already-submitted work may continue/)).toBeVisible();
+    expect(forgetBody).toEqual({ confirm: true });
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser pending worker identity is recovered after restart and cancel reconciliation stays honest',
+  async ({ page }) => {
+    await openEditor(page);
+    let pending = true;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) => {
+      if (route.request().method() === 'GET')
+        return route.fulfill({
+          json: pending
+            ? {
+                configured: false,
+                endpointConfigured: true,
+                paired: false,
+                pairingPending: true,
+                pairingId: 'recovered-pair',
+                expiresAt: new Date(Date.now() + 60_000).toISOString(),
+                pairingExpired: false,
+                pairingState: 'pending',
+                worker: {
+                  workerId: 'recovered-worker',
+                  workerFingerprint: 'uuid-derived-hint',
+                  protocolVersion: '2',
+                },
+              }
+            : {
+                configured: true,
+                endpointConfigured: true,
+                paired: true,
+                pairingPending: false,
+                pairingExpired: false,
+                pairingState: 'confirmed',
+                worker: {
+                  workerId: 'recovered-worker',
+                  workerFingerprint: 'uuid-derived-hint',
+                  protocolVersion: '2',
+                },
+              },
+        });
+      return route.fulfill({
+        json: {
+          configured: false,
+          endpointConfigured: true,
+          paired: false,
+          pairingPending: false,
+          workerRevoked: true,
+        },
+      });
+    });
+    let confirmationBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/recovered-pair/Confirm', (route) => {
+      confirmationBody = route.request().postDataJSON();
+      pending = false;
+      return route.fulfill({
+        json: {
+          paired: true,
+          workerId: 'recovered-worker',
+          workerFingerprint: 'uuid-derived-hint',
+        },
+      });
+    });
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'ready',
+          canSubmit: true,
+          worker: {
+            workerId: 'recovered-worker',
+            workerFingerprint: 'uuid-derived-hint',
+            protocolVersion: '2',
+            name: 'Recovered worker',
+            fingerprintNote: 'informational only',
+          },
+        },
+      })
+    );
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByText('Worker ID: recovered-worker')).toBeVisible();
+    await expect(page.getByLabel('Short-lived bootstrap code')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Confirm this worker' }).click();
+    await expect(page.getByText(/Worker identity recovered-worker was confirmed/)).toBeVisible();
+    expect(confirmationBody).toEqual({
+      workerId: 'recovered-worker',
+      workerFingerprint: 'uuid-derived-hint',
+    });
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser pending cancellation keeps unresolved credential state and retries reconciliation',
+  async ({ page }) => {
+    await openEditor(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByLabel('Local worker address').fill('http://127.0.0.1:9201');
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-RECONCILE');
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', (route) =>
+      route.fulfill({
+        json: {
+          pairingId: 'retry-cancel-pair',
+          workerId: 'retry-worker',
+          workerFingerprint: 'retry-fingerprint',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      })
+    );
+    let cancelAttempt = 0;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/retry-cancel-pair', (route) => {
+      cancelAttempt++;
+      return route.fulfill({
+        json: {
+          pairingId: 'retry-cancel-pair',
+          canceled: cancelAttempt > 1,
+          workerRevoked: cancelAttempt > 1,
+          errorCode: '',
+          message:
+            cancelAttempt === 1
+              ? 'Worker-side revocation is unavailable; pending credential retained for retry.'
+              : 'Pending pairing canceled and worker credential revoked.',
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.getByText('Worker ID: retry-worker')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel pairing' }).click();
+    await expect(page.locator('.worker-error')).toContainText(
+      'pending credential retained for retry'
+    );
+    await expect(page.getByText('Worker ID: retry-worker')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel pairing' }).click();
+    await expect(
+      page.getByText('Pending pairing canceled and worker credential revoked.')
+    ).toBeVisible();
+    await expect(page.getByLabel('Short-lived bootstrap code')).toBeVisible();
+    expect(cancelAttempt).toBe(2);
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser retries the same durable pairing reservation when identity persistence lagged',
+  async ({ page }) => {
+    await openEditor(page);
+    let identityPersisted = false;
+    let paired = false;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) => {
+      if (paired)
+        return route.fulfill({
+          json: {
+            configured: true,
+            endpointConfigured: true,
+            paired: true,
+            pairingPending: false,
+            pairingState: 'confirmed',
+            pairingLifecycleState: 'paired',
+            worker: {
+              workerId: 'reservation-worker',
+              workerFingerprint: 'reservation-fingerprint',
+              protocolVersion: '2',
+            },
+          },
+        });
+      if (identityPersisted)
+        return route.fulfill({
+          json: {
+            configured: false,
+            endpointConfigured: true,
+            paired: false,
+            pairingPending: true,
+            pairingId: 'same-reservation-id',
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            pairingState: 'pending',
+            pairingLifecycleState: 'pending',
+            baseUrl: 'http://127.0.0.1:9201',
+            worker: {
+              workerId: 'reservation-worker',
+              workerFingerprint: 'reservation-fingerprint',
+              protocolVersion: '2',
+            },
+          },
+        });
+      return route.fulfill({
+        json: {
+          configured: false,
+          endpointConfigured: true,
+          paired: false,
+          pairingPending: true,
+          pairingId: 'same-reservation-id',
+          pairingState: '',
+          pairingLifecycleState: 'pending',
+          baseUrl: 'http://127.0.0.1:9201',
+        },
+      });
+    });
+    let pairBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', (route) => {
+      pairBody = route.request().postDataJSON();
+      identityPersisted = true;
+      return route.fulfill({
+        json: {
+          pairingId: 'same-reservation-id',
+          workerId: 'reservation-worker',
+          workerFingerprint: 'reservation-fingerprint',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      });
+    });
+    let confirmBody: unknown;
+    await page.route(
+      '**/OpenLightFX/Studio/Illumination/Pair/same-reservation-id/Confirm',
+      (route) => {
+        confirmBody = route.request().postDataJSON();
+        paired = true;
+        return route.fulfill({
+          json: {
+            paired: true,
+            workerId: 'reservation-worker',
+            workerFingerprint: 'reservation-fingerprint',
+          },
+        });
+      }
+    );
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'unpaired',
+          canSubmit: false,
+          reason: 'Worker is initializing.',
+        },
+      })
+    );
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(
+      page.getByText('durable pairing reservation before recording a worker identity')
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Retry same pairing reservation' })
+    ).toBeVisible();
+    await page
+      .getByLabel('Current short-lived bootstrap code from this same worker')
+      .fill('SAME-BOOTSTRAP-CODE');
+    await page.getByRole('button', { name: 'Retry same pairing reservation' }).click();
+    await expect(page.getByText('Worker ID: reservation-worker')).toBeVisible();
+    expect(pairBody).toEqual({
+      baseUrl: 'http://127.0.0.1:9201',
+      bootstrapCode: 'SAME-BOOTSTRAP-CODE',
+    });
+    expect(JSON.stringify(pairBody)).not.toContain('credential');
+    await page.getByRole('button', { name: 'Confirm this worker' }).click();
+    await expect(page.getByText(/Worker identity reservation-worker was confirmed/)).toBeVisible();
+    expect(confirmBody).toEqual({
+      workerId: 'reservation-worker',
+      workerFingerprint: 'reservation-fingerprint',
+    });
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.pending-pairing.v1')
+      )
+    ).toBeNull();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser reuses plugin-protected bootstrap proof without exposing it in Studio',
+  async ({ page }) => {
+    await openEditor(page);
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) =>
+      route.fulfill({
+        json: {
+          configured: false,
+          endpointConfigured: true,
+          paired: false,
+          pairingPending: true,
+          pairingId: 'protected-code-reservation',
+          pairingState: '',
+          pairingLifecycleState: 'pending',
+          bootstrapCodeAvailable: true,
+          baseUrl: 'http://127.0.0.1:9201',
+        },
+      })
+    );
+    let pairBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', (route) => {
+      pairBody = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          pairingId: 'protected-code-reservation',
+          workerId: 'protected-code-worker',
+          workerFingerprint: 'protected-code-fingerprint',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(
+      page.getByText('The plugin has a protected copy of the pending bootstrap code.')
+    ).toBeVisible();
+    await expect(
+      page.getByLabel('Current short-lived bootstrap code from this same worker')
+    ).toHaveCount(0);
+    await page.getByRole('button', { name: 'Retry same pairing reservation' }).click();
+    await expect(page.getByText('Worker ID: protected-code-worker')).toBeVisible();
+    expect(pairBody).toEqual({ baseUrl: 'http://127.0.0.1:9201', bootstrapCode: '' });
+    expect(JSON.stringify(pairBody)).not.toContain('credential');
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser cancellation asks for the current bootstrap code only when backend proof requires it',
+  async ({ page }) => {
+    await openEditor(page);
+    let pending = true;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) =>
+      route.fulfill({
+        json: pending
+          ? {
+              configured: false,
+              endpointConfigured: true,
+              paired: false,
+              pairingPending: true,
+              pairingId: 'cancel-proof-pair',
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+              pairingExpired: false,
+              pairingState: 'pending',
+              pairingLifecycleState: 'pending',
+              baseUrl: 'http://127.0.0.1:9201',
+              worker: {
+                workerId: 'cancel-proof-worker',
+                workerFingerprint: 'cancel-proof-fingerprint',
+                protocolVersion: '2',
+              },
+            }
+          : {
+              configured: false,
+              endpointConfigured: true,
+              paired: false,
+              pairingPending: false,
+              pairingState: '',
+              pairingLifecycleState: 'none',
+              workerRevoked: true,
+            },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/cancel-proof-pair', (route) =>
+      route.request().method() === 'DELETE'
+        ? route.fulfill({
+            json: {
+              pairingId: 'cancel-proof-pair',
+              canceled: false,
+              workerRevoked: false,
+              errorCode: 'bootstrap_proof_required',
+              message:
+                'The worker has not recorded this request and requires the current bootstrap code.',
+            },
+          })
+        : route.fulfill({ status: 404 })
+    );
+    const cancelBodies: unknown[] = [];
+    let cancelAttempts = 0;
+    await page.route(
+      '**/OpenLightFX/Studio/Illumination/Pair/cancel-proof-pair/Cancel',
+      (route) => {
+        cancelBodies.push(route.request().postDataJSON());
+        cancelAttempts++;
+        if (cancelAttempts === 1)
+          return route.fulfill({
+            json: {
+              pairingId: 'cancel-proof-pair',
+              canceled: false,
+              workerRevoked: false,
+              errorCode: 'bootstrap_proof_expired',
+              message: 'The current worker bootstrap proof has expired; re-enter a refreshed code.',
+            },
+          });
+        pending = false;
+        return route.fulfill({
+          json: {
+            pairingId: 'cancel-proof-pair',
+            canceled: true,
+            workerRevoked: true,
+            errorCode: '',
+            message: 'Worker confirmed cancellation of this exact pairing request.',
+          },
+        });
+      }
+    );
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByText('Worker ID: cancel-proof-worker')).toBeVisible();
+    await page.getByRole('button', { name: 'Cancel pairing' }).click();
+    await expect(page.getByLabel('Current short-lived worker bootstrap code')).toBeVisible();
+    await page
+      .getByLabel('Current short-lived worker bootstrap code')
+      .fill('CURRENT-BOOTSTRAP-CODE');
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.pending-pairing.v1')
+      )
+    ).not.toContain('CURRENT-BOOTSTRAP-CODE');
+    await page.getByRole('button', { name: 'Retry cancellation with current code' }).click();
+    await expect(page.locator('.worker-error')).toContainText('bootstrap proof has expired');
+    await expect(page.getByLabel('Current short-lived worker bootstrap code')).toHaveValue('');
+    await page
+      .getByLabel('Current short-lived worker bootstrap code')
+      .fill('REFRESHED-BOOTSTRAP-CODE');
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.pending-pairing.v1')
+      )
+    ).not.toContain('REFRESHED-BOOTSTRAP-CODE');
+    await page.getByRole('button', { name: 'Retry cancellation with current code' }).click();
+    await expect(
+      page.getByText('Worker confirmed cancellation of this exact pairing request.')
+    ).toBeVisible();
+    expect(cancelBodies).toEqual([
+      { bootstrapCode: 'CURRENT-BOOTSTRAP-CODE' },
+      { bootstrapCode: 'REFRESHED-BOOTSTRAP-CODE' },
+    ]);
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.pending-pairing.v1')
+      )
+    ).toBeNull();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser durable pairing and lost confirmation responses reconcile by exact worker identity',
+  async ({ page }) => {
+    await openEditor(page);
+    let pending = false;
+    let paired = false;
+    await page.route('**/OpenLightFX/Studio/Illumination/Worker', (route) => {
+      const worker = {
+        workerId: 'durable-worker',
+        workerFingerprint: 'uuid-derived-fingerprint-hint',
+        protocolVersion: '2',
+      };
+      if (paired)
+        return route.fulfill({
+          json: {
+            configured: true,
+            endpointConfigured: true,
+            paired: true,
+            pairingPending: false,
+            pairingState: 'confirmed',
+            worker,
+          },
+        });
+      if (pending)
+        return route.fulfill({
+          json: {
+            configured: false,
+            endpointConfigured: true,
+            paired: false,
+            pairingPending: true,
+            pairingId: 'durable-pair',
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            pairingExpired: false,
+            pairingState: 'pending',
+            worker,
+          },
+        });
+      return route.fulfill({
+        json: {
+          configured: false,
+          endpointConfigured: false,
+          paired: false,
+          pairingPending: false,
+          pairingExpired: false,
+          pairingState: 'none',
+        },
+      });
+    });
+    let pairBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', async (route) => {
+      pairBody = route.request().postDataJSON();
+      pending = true;
+      await route.abort('failed');
+    });
+    let confirmBody: unknown;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/durable-pair/Confirm', (route) => {
+      confirmBody = route.request().postDataJSON();
+      paired = true;
+      pending = false;
+      return route.fulfill({ status: 503, json: { message: 'Confirmation response was lost.' } });
+    });
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByLabel('Local worker address').fill('http://127.0.0.1:9201');
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-DURABLE');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.getByText('Worker ID: durable-worker')).toBeVisible();
+    await expect(page.locator('.worker-error')).toContainText('durable pending identity');
+    expect(pairBody).toEqual({
+      baseUrl: 'http://127.0.0.1:9201',
+      bootstrapCode: 'ONE-TIME-DURABLE',
+    });
+    await page.getByRole('button', { name: 'Confirm this worker' }).click();
+    await expect(
+      page.getByText(/lost confirmation response was reconciled by exact identity/)
+    ).toBeVisible();
+    expect(confirmBody).toEqual({
+      workerId: 'durable-worker',
+      workerFingerprint: 'uuid-derived-fingerprint-hint',
+    });
+    await expect(page.getByLabel('Short-lived bootstrap code')).toHaveCount(0);
+    expect(
+      await page.evaluate(() =>
+        localStorage.getItem('openlightfx.scene-illumination.pending-pairing.v1')
+      )
+    ).toBeNull();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser unavailable and expired pairing challenges never claim success',
+  async ({ page }) => {
+    await openEditor(page);
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'unpaired',
+          canSubmit: false,
+          reason: 'Pairing unavailable in this plugin.',
+        },
+      })
+    );
+    let attempt = 0;
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair/expired-pair', (route) =>
+      route.request().method() === 'DELETE'
+        ? route.fulfill({
+            json: {
+              pairingId: 'expired-pair',
+              canceled: true,
+              workerRevoked: false,
+              errorCode: '',
+              message:
+                'Expired pending pairing canceled locally; worker-side revocation was not confirmed.',
+            },
+          })
+        : route.fulfill({ status: 404 })
+    );
+    await page.route('**/OpenLightFX/Studio/Illumination/Pair', (route) => {
+      attempt++;
+      if (attempt === 1)
+        return route.fulfill({ status: 404, json: { message: 'Pairing API not installed.' } });
+      return route.fulfill({
+        json: {
+          pairingId: 'expired-pair',
+          workerId: 'worker-expired',
+          workerFingerprint: 'uuid-fingerprint-expired',
+          expiresAt: new Date(Date.now() + 1200).toISOString(),
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByLabel('Local worker address').fill('https://192.0.2.10:9201');
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-EXPIRED');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.locator('.worker-error')).toContainText('loopback worker URL');
+    expect(attempt).toBe(0);
+    await page.getByLabel('Local worker address').fill('http://127.0.0.1:9201');
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-EXPIRED');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.locator('.worker-error')).toContainText('Pairing API not installed');
+    await page.getByLabel('Short-lived bootstrap code').fill('ONE-TIME-EXPIRED');
+    await page.getByRole('button', { name: 'Pair optional worker' }).click();
+    await expect(page.getByText('Worker ID: worker-expired')).toBeVisible();
+    await expect(page.getByText(/This challenge has expired/)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('button', { name: 'Confirm this worker' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Cancel pairing' }).click();
+    await expect(
+      page.getByText(
+        'Expired pending pairing canceled locally; worker-side revocation was not confirmed.'
+      )
+    ).toBeVisible();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser modal focus trap skips disabled actions when scenes are unselected',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await expect(page.getByRole('button', { name: 'Analyze selected scenes' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Close', exact: true }).focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeFocused();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser merged result applies multiple evidence windows inside one selected scene',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    let body: any;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', (route) => {
+      body = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          job: illuminationJobFixture(body, 'job-multiple-windows', 'completed', {
+            resultAvailable: true,
+          }),
+        },
+      });
+    });
+    await page.route(
+      '**/OpenLightFX/Studio/SceneIllumination/job-multiple-windows/Result',
+      (route) => {
+        const first = reviewDraftFixture(body, {
+          supportRanges: [{ startMs: 1000, endMs: 1500, reason: 'first evidence window' }],
+          keyframes: [
+            {
+              id: 'window-one-cue',
+              channelId: 'left',
+              timestampMs: 1100,
+              r: 220,
+              g: 90,
+              b: 30,
+              brightness: 80,
+              transitionMs: 0,
+              powerOn: true,
+            },
+          ],
+        });
+        first.resultRevision = 'evidence-window-one';
+        const second = reviewDraftFixture(body, {
+          supportRanges: [{ startMs: 4000, endMs: 4500, reason: 'second evidence window' }],
+          keyframes: [
+            {
+              id: 'window-two-cue',
+              channelId: 'left',
+              timestampMs: 4100,
+              r: 30,
+              g: 120,
+              b: 220,
+              brightness: 75,
+              transitionMs: 0,
+              powerOn: true,
+            },
+          ],
+        });
+        second.resultRevision = 'evidence-window-two';
+        return route.fulfill({
+          json: reviewResultFixture(body, [first, second], {
+            jobId: 'job-multiple-windows',
+            supportedRangesMs: [
+              { startMs: 1000, endMs: 1500, reason: 'first evidence window' },
+              { startMs: 4000, endMs: 4500, reason: 'second evidence window' },
+            ],
+            unresolvedRanges: [
+              { startMs: 0, endMs: 1000, reason: 'before evidence' },
+              { startMs: 1500, endMs: 4000, reason: 'between windows' },
+              { startMs: 4500, endMs: 10000, reason: 'after evidence' },
+            ],
+          }),
+        });
+      }
+    );
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(
+      page.getByText('2 validated evidence window(s); task drafts are not applied independently')
+    ).toBeVisible();
+    await expect(page.locator('.review-card')).toContainText('2 merged keyframes');
+    await page
+      .getByRole('checkbox', { name: /explicitly allow applying only worker-supported intervals/ })
+      .check();
+    await page.getByRole('button', { name: 'Apply as one undoable edit' }).click();
+    await expect(
+      page.getByRole('button', { name: /Left timeline lane, 4 keyframes/ })
+    ).toBeVisible();
+    await expect(page.getByText(/Applied 4 bounded keyframe/)).toBeVisible();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: /Left timeline lane, 0 keyframes/ })
+    ).toBeVisible();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser reviewed partial result preserves manual collision and applies as one undoable edit',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'ready',
+          canSubmit: true,
+          profiles: ['selected-scene'],
+        },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    let body: any;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', (route) => {
+      body = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          job: illuminationJobFixture(body, 'job-apply-1', 'completed', { resultAvailable: true }),
+        },
+      });
+    });
+    await page.route(
+      '**/OpenLightFX/Studio/SceneIllumination/job-apply-1/Result',
+      async (route) => {
+        const ariaLabel = await page
+          .getByRole('button', { name: /Left keyframe at/ })
+          .getAttribute('aria-label');
+        const match = ariaLabel?.match(/at (\d+):(\d{2}):(\d{2})\.(\d{3})$/);
+        expect(match).toBeTruthy();
+        const manualMs =
+          ((Number(match![1]) * 60 + Number(match![2])) * 60 + Number(match![3])) * 1000 +
+          Number(match![4]);
+        const frame = (id: string, channelId: string, timestampMs: number) => ({
+          id,
+          channelId,
+          timestampMs,
+          r: 230,
+          g: 100,
+          b: 40,
+          brightness: 70,
+          transitionMs: 0,
+          powerOn: true,
+        });
+        const draft = reviewDraftFixture(body, {
+          partial: true,
+          keyframes: [
+            frame('collide-manual', 'left', manualMs),
+            frame('new-right', 'right', manualMs + 500),
+          ],
+        });
+        return route.fulfill({
+          json: reviewResultFixture(body, [draft], { jobId: 'job-apply-1' }),
+        });
+      }
+    );
+    await openEditor(page);
+    await addKeyframe(page);
+    await saveTrackForSceneTest(page);
+    const manualKey = page.getByRole('button', { name: /Left keyframe at/ });
+    await expect(manualKey).toBeVisible();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.getByRole('heading', { name: 'Review selected-scene result' })).toBeVisible();
+    await expect(page.locator('.review-card')).toContainText(
+      '1 collision(s) and 0 unsafe interval(s) skipped'
+    );
+    await expect(page.getByRole('button', { name: 'Apply as one undoable edit' })).toBeDisabled();
+    await page
+      .getByRole('checkbox', { name: /explicitly allow applying only worker-supported intervals/ })
+      .check();
+    await page.getByRole('button', { name: 'Apply as one undoable edit' }).click();
+    await expect(
+      page.getByRole('button', { name: /Right timeline lane, 2 keyframes/ })
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /Applied · Undo is available/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(
+      page.getByRole('button', { name: /Right timeline lane, 0 keyframes/ })
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /Left timeline lane, 1 keyframes/ })
+    ).toBeVisible();
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser server-authorized one-millisecond partial sample still has no safe merge',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({ json: { protocolVersion: 1, engineState: 'ready', canSubmit: true } })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    let body: any;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', (route) => {
+      body = route.request().postDataJSON();
+      return route.fulfill({
+        json: {
+          job: illuminationJobFixture(body, 'job-plugin-draft', 'completed', {
+            resultAvailable: true,
+          }),
+        },
+      });
+    });
+    await page.route('**/OpenLightFX/Studio/SceneIllumination/job-plugin-draft/Result', (route) => {
+      const draft = reviewDraftFixture(body, {
+        reviewOnly: true,
+        supportRanges: [{ startMs: 3000, endMs: 3001, reason: 'single observed worker timestamp' }],
+        unresolvedRanges: [
+          { startMs: 0, endMs: 3000, reason: 'no observation before sample' },
+          { startMs: 3001, endMs: 10000, reason: 'no temporal support after sample' },
+        ],
+        keyframes: [
+          {
+            id: 'one-sample',
+            channelId: 'left',
+            timestampMs: 3000,
+            r: 220,
+            g: 90,
+            b: 30,
+            brightness: 70,
+            transitionMs: 0,
+            powerOn: true,
+          },
+        ],
+      });
+      return route.fulfill({
+        json: reviewResultFixture(body, [draft], {
+          jobId: 'job-plugin-draft',
+          applyEligible: true,
+          reviewState: 'ready_partial',
+          message:
+            'Validated scene evidence is ready for review. Partial coverage is not actionable until Studio explicitly opts into supported ranges.',
+        }),
+      });
+    });
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.getByRole('heading', { name: 'Review selected-scene result' })).toBeVisible();
+    await expect(
+      page.getByText(
+        /Partial coverage is not actionable until Studio explicitly opts into supported ranges/
+      )
+    ).toBeVisible();
+    await expect(
+      page.getByText(/No supported interval can be applied without changing playback/)
+    ).toBeVisible();
+    await expect(
+      page.getByText(/authorized, but no supported interval can be applied/)
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Apply as one undoable edit' })).toHaveCount(0);
+    await page
+      .getByRole('checkbox', { name: /explicitly allow applying only worker-supported intervals/ })
+      .check();
+    await expect(page.getByRole('button', { name: 'Apply as one undoable edit' })).toHaveCount(0);
+    await expect(page.locator('.diamond')).toHaveCount(0);
+  }
+);
+
+requirement(
+  'ILLUM-006 @browser malformed review data and stale source revisions never create keyframes',
+  async ({ page }) => {
+    await page.route('**/OpenLightFX/Studio/Illumination/Capabilities', (route) =>
+      route.fulfill({
+        json: {
+          protocolVersion: 1,
+          engineState: 'ready',
+          canSubmit: true,
+          profiles: ['selected-scene'],
+        },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneCuts', (route) =>
+      route.fulfill({ json: sceneCutsFixture() })
+    );
+    let body: any;
+    let submissions = 0;
+    await page.route('**/OpenLightFX/Studio/Items/m1/SceneIllumination', (route) => {
+      body = route.request().postDataJSON();
+      submissions++;
+      const id = submissions === 1 ? 'job-malformed-1' : 'job-stale-1';
+      return route.fulfill({
+        json: { job: illuminationJobFixture(body, id, 'completed', { resultAvailable: true }) },
+      });
+    });
+    await page.route('**/OpenLightFX/Studio/SceneIllumination/job-malformed-1/Result', (route) =>
+      route.fulfill({
+        json: {
+          jobId: 'job-malformed-1',
+          available: true,
+          errorCode: '',
+          message: 'Malformed controlled fixture.',
+          scenes: [{ reviewState: 'review-only' }],
+        },
+      })
+    );
+    await page.route('**/OpenLightFX/Studio/SceneIllumination/job-stale-1/Result', (route) => {
+      const draft = reviewDraftFixture(body, {
+        sourceRevision: 'c'.repeat(64),
+        keyframes: [
+          {
+            id: 'stale-key',
+            channelId: 'left',
+            timestampMs: 2000,
+            r: 255,
+            g: 0,
+            b: 0,
+            brightness: 80,
+            transitionMs: 0,
+            powerOn: true,
+          },
+        ],
+      });
+      return route.fulfill({
+        json: reviewResultFixture(body, [draft], {
+          jobId: 'job-stale-1',
+          message: 'Stale controlled result.',
+        }),
+      });
+    });
+    await openEditor(page);
+    await saveTrackForSceneTest(page);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Pre-fill track/ }).click();
+    await page.getByRole('button', { name: 'Scene illumination (optional)' }).click();
+    await page.getByRole('checkbox', { name: /0:00:00\.000 – 0:00:10\.000/ }).check();
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.locator('.worker-error')).toContainText('invalid scene review draft');
+    await expect(page.getByRole('button', { name: 'Apply as one undoable edit' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Analyze selected scenes' }).click();
+    await expect(page.getByRole('button', { name: 'Apply as one undoable edit' })).toBeVisible();
+    await page.getByRole('button', { name: 'Apply as one undoable edit' }).click();
+    await expect(page.locator('.worker-error')).toContainText('source or edit proxy changed');
+    await expect(page.locator('.diamond')).toHaveCount(0);
+  }
+);
 
 requirement(
   'PROP-004 @browser eyedropper applies an original PNG pixel and records it in recent colors',

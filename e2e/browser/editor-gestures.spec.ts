@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openFixtureEditor } from '../harness/browser';
+import {
+  expectStableNoticeStack,
+  openFixtureEditor,
+  withBrowserResponseGates,
+} from '../harness/browser';
 import { ActiveEditorPage } from '../pages/active-editor-page';
 
 async function point(page: Page, time: number, lane: number, y = 19) {
@@ -25,7 +29,21 @@ async function startRectangle(page: Page, reverse = false) {
 test('ED2-014 @browser click jitter inserts but a center-based cross-lane marquee never authors', async ({
   page,
 }) => {
-  const backend = await openFixtureEditor(page);
+  const firefox = page.context().browser()?.browserType().name() === 'firefox';
+  const backend = await withBrowserResponseGates(1, async ([gate]) => {
+    const backend = await openFixtureEditor(
+      page,
+      firefox ? { roomsResponseGate: gate.promise } : { sceneCutsResponseGate: gate.promise }
+    );
+    await expect(
+      page.getByText(
+        firefox ? 'No scene cuts for this movie.' : 'Set up a room to preview on your lights.',
+        { exact: true }
+      )
+    ).toBeVisible();
+    gate.release();
+    return backend;
+  });
   const editor = new ActiveEditorPage(page);
   await page.getByRole('button', { name: 'Fit movie', exact: true }).click();
   const before = await editor.exportTrack();
@@ -55,6 +73,12 @@ test('ED2-014 @browser click jitter inserts but a center-based cross-lane marque
   expect(Math.abs(bounds.x + bounds.width - end.x)).toBeLessThanOrEqual(1);
   expect(Math.abs(bounds.y + bounds.height - end.y)).toBeLessThanOrEqual(1);
   await expect(page.getByRole('heading', { name: '3 selected keyframes' })).toBeVisible();
+  await expectStableNoticeStack(
+    page,
+    firefox
+      ? ['No scene cuts for this movie.', 'Set up a room to preview on your lights.']
+      : ['Set up a room to preview on your lights.', 'No scene cuts for this movie.']
+  );
   await expect(page.locator('.timeline')).toHaveScreenshot('marquee-cross-lane.png', {
     animations: 'disabled',
   });
@@ -123,7 +147,14 @@ test('ED2-014 @browser marquee modifiers use the initial snapshot and every canc
 test('ED2-016 @browser a live group draft preserves offsets, commits once, clamps and cancels', async ({
   page,
 }) => {
-  const backend = await openFixtureEditor(page);
+  const backend = await withBrowserResponseGates(1, async ([gate]) => {
+    const backend = await openFixtureEditor(page, { sceneCutsResponseGate: gate.promise });
+    await expect(
+      page.getByText('Set up a room to preview on your lights.', { exact: true })
+    ).toBeVisible();
+    gate.release();
+    return backend;
+  });
   const editor = new ActiveEditorPage(page);
   await page.getByRole('button', { name: 'Fit movie', exact: true }).click();
   const before = await editor.exportTrack();
@@ -141,6 +172,10 @@ test('ED2-016 @browser a live group draft preserves offsets, commits once, clamp
   await expect(page.getByRole('heading', { name: '2 selected keyframes' })).toBeVisible();
   // Live drag offsets are visible on the timeline; no notice is shown while dragging.
   await expect(page.getByRole('status', { name: 'Studio feedback' })).toHaveCount(0);
+  await expectStableNoticeStack(page, [
+    'Set up a room to preview on your lights.',
+    'No scene cuts for this movie.',
+  ]);
   await expect(page.getByText('Unsaved changes', { exact: true })).toHaveCount(0);
   const draftMark = (await page.locator('.diamond').boundingBox())!;
   expect(

@@ -24,6 +24,74 @@ export interface FixtureWriteAttempt {
   outcome: 'received' | 'gated' | 'written' | 'failed' | 'stale' | 'forbidden';
   status?: number;
 }
+export interface BrowserResponseGate {
+  promise: Promise<void>;
+  release(): void;
+}
+
+/** Wait for the real notification copy, order, motion, and layout before screenshot capture. */
+export async function expectStableNoticeStack(
+  page: Page,
+  expectedMessages: string[]
+): Promise<void> {
+  const paragraphs = page.locator('.notices .notice p');
+  const notices = page.locator('.notices .notice');
+  await expect(paragraphs).toHaveText(expectedMessages);
+  await expect(notices).toHaveCount(expectedMessages.length);
+  for (const notice of await notices.all()) await expect(notice).toHaveCSS('transform', 'none');
+  const layout = async () =>
+    notices.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          const round = (value: number) => Math.round(value * 10) / 10;
+          return [rect.x, rect.y, rect.width, rect.height].map(round);
+        };
+        return {
+          card: box(node),
+          text: Array.from(node.querySelectorAll('p, a, button')).map(box),
+          font: getComputedStyle(node.querySelector('p') ?? node).font,
+        };
+      })
+    );
+  let previous = '';
+  await expect
+    .poll(async () => {
+      const current = JSON.stringify(await layout());
+      const stable = current === previous;
+      previous = current;
+      return stable;
+    })
+    .toBe(true);
+}
+
+export function createBrowserResponseGate(): BrowserResponseGate {
+  let resolve!: () => void;
+  let released = false;
+  const promise = new Promise<void>((complete) => (resolve = complete));
+  return {
+    promise,
+    release() {
+      if (released) return;
+      released = true;
+      resolve();
+    },
+  };
+}
+
+/** Release every fixture response gate even if setup assertions or navigation fail. */
+export async function withBrowserResponseGates<T>(
+  count: number,
+  run: (gates: BrowserResponseGate[]) => Promise<T>
+): Promise<T> {
+  const gates = Array.from({ length: count }, createBrowserResponseGate);
+  try {
+    return await run(gates);
+  } finally {
+    for (const gate of gates) gate.release();
+  }
+}
+
 export interface BrowserBackendOptions {
   empty?: boolean;
   durationMs?: number;
@@ -37,6 +105,9 @@ export interface BrowserBackendOptions {
   media?: MediaInfo;
   routing?: RoomRouting;
   rooms?: any[];
+  roomsResponseGate?: Promise<void>;
+  mediaInfoResponseGate?: Promise<void>;
+  sceneCutsResponseGate?: Promise<void>;
   admin?: boolean;
   newTrack?: boolean;
   keyframeCount?: number;
@@ -257,7 +328,10 @@ export async function installBackend(page: Page, options: BrowserBackendOptions 
   await page.route('**/OpenLightFX/Studio/CanManageRooms', (route) =>
     route.fulfill({ status: state.admin ? 200 : 403, json: { canManageRooms: state.admin } })
   );
-  await page.route('**/OpenLightFX/Studio/Rooms', (route) => route.fulfill({ json: state.rooms }));
+  await page.route('**/OpenLightFX/Studio/Rooms', async (route) => {
+    await options.roomsResponseGate;
+    return route.fulfill({ json: state.rooms });
+  });
   await page.route('**/OpenLightFX/Studio/Bulbs', (route) => route.fulfill({ json: state.bulbs }));
   await page.route('**/OpenLightFX/Studio/Rooms/*/Routing', (route) => {
     if (state.routing) return route.fulfill({ json: structuredClone(state.routing) });
@@ -298,14 +372,21 @@ export async function installBackend(page: Page, options: BrowserBackendOptions 
     const item = state.items.find((candidate) => candidate.itemId === '42');
     return item ? route.fulfill({ json: item }) : route.fulfill({ status: 404 });
   });
-  await page.route('**/OpenLightFX/Studio/Items/42/MediaInfo', (route) =>
-    route.fulfill({ json: state.media })
-  );
+  await page.route('**/OpenLightFX/Studio/Items/42/MediaInfo', async (route) => {
+    await options.mediaInfoResponseGate;
+    return route.fulfill({ json: state.media });
+  });
   await page.route('**/OpenLightFX/Studio/Items/42/Proxy', (route) => {
     state.media.proxy.state = 'ready';
     state.media.proxy.reason = '';
     return route.fulfill({ json: state.media.proxy });
   });
+  if (options.sceneCutsResponseGate) {
+    await page.route('**/OpenLightFX/Studio/Items/42/SceneCuts', async (route) => {
+      await options.sceneCutsResponseGate;
+      return route.fulfill({ status: 404, body: 'Scene cuts fixture not configured' });
+    });
+  }
   await page.route('**/OpenLightFX/Studio/Items/42/Frame?*', (route) =>
     state.frameError
       ? route.fulfill({ status: 500, json: { message: 'The frame could not be sampled' } })

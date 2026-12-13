@@ -1,6 +1,10 @@
 import { libraryItemFromApi } from './items';
 import { parseProjectSidecar } from '$lib/domain/save';
 import {
+  parseSceneIlluminationReviewDraft,
+  parseSceneIlluminationReviewResult,
+} from '$lib/domain/scene-illumination';
+import {
   emptySceneCuts,
   parseSceneCutJob,
   parseSceneCuts,
@@ -17,6 +21,15 @@ import type {
   TrackSummary,
   GenerationOptions,
   GenerationJob,
+  SceneIlluminationCapabilities,
+  SceneIlluminationJob,
+  SceneIlluminationPairConfirmation,
+  SceneIlluminationPairCancellation,
+  SceneIlluminationPairing,
+  SceneIlluminationReviewDraft,
+  SceneIlluminationResultResponse,
+  SceneIlluminationSelection,
+  SceneIlluminationWorkerConfig,
 } from './types';
 
 export type {
@@ -27,6 +40,14 @@ export type {
   TrackSummary,
   GenerationOptions,
   GenerationJob,
+  SceneIlluminationCapabilities,
+  SceneIlluminationJob,
+  SceneIlluminationPairConfirmation,
+  SceneIlluminationPairing,
+  SceneIlluminationReviewDraft,
+  SceneIlluminationResultResponse,
+  SceneIlluminationSelection,
+  SceneIlluminationWorkerConfig,
   SceneCuts,
   SceneCutJob,
 };
@@ -722,6 +743,551 @@ export async function fetchSceneCutJob(
   return job;
 }
 
+function parseSceneIlluminationWorkerConfig(value: unknown): SceneIlluminationWorkerConfig {
+  const body = value as any;
+  if (
+    !body ||
+    typeof body.configured !== 'boolean' ||
+    typeof body.endpointConfigured !== 'boolean' ||
+    typeof body.paired !== 'boolean' ||
+    typeof body.pairingPending !== 'boolean' ||
+    (body.baseUrl !== undefined && typeof body.baseUrl !== 'string') ||
+    (body.pairingId !== undefined && typeof body.pairingId !== 'string') ||
+    (body.expiresAt !== undefined && typeof body.expiresAt !== 'string') ||
+    (body.pairingExpired !== undefined && typeof body.pairingExpired !== 'boolean') ||
+    (body.pairingState !== undefined && typeof body.pairingState !== 'string') ||
+    (body.pairingLifecycleState !== undefined && typeof body.pairingLifecycleState !== 'string') ||
+    (body.errorCode !== undefined && typeof body.errorCode !== 'string') ||
+    (body.bootstrapCodeAvailable !== undefined &&
+      typeof body.bootstrapCodeAvailable !== 'boolean') ||
+    (body.localPairingForgotten !== undefined && typeof body.localPairingForgotten !== 'boolean') ||
+    (body.workerRevocationUnconfirmed !== undefined &&
+      typeof body.workerRevocationUnconfirmed !== 'boolean') ||
+    (body.workerRevocationWarning !== undefined &&
+      typeof body.workerRevocationWarning !== 'string') ||
+    (body.workerRevoked !== undefined && typeof body.workerRevoked !== 'boolean') ||
+    (body.message !== undefined && typeof body.message !== 'string')
+  )
+    throw new Error('The server returned an invalid worker-registration response.');
+  const worker = body.worker;
+  if (body.paired && !worker)
+    throw new Error('The server marked a worker paired without returning its public identity.');
+  if (
+    worker !== undefined &&
+    (!worker ||
+      typeof worker.workerId !== 'string' ||
+      typeof worker.workerFingerprint !== 'string' ||
+      typeof worker.protocolVersion !== 'string')
+  )
+    throw new Error('The server returned an invalid paired-worker identity.');
+  return {
+    configured: body.configured,
+    endpointConfigured: body.endpointConfigured,
+    paired: body.paired,
+    pairingPending: body.pairingPending,
+    ...(body.pairingId ? { pairingId: body.pairingId } : {}),
+    ...(body.expiresAt ? { expiresAt: body.expiresAt } : {}),
+    ...(typeof body.pairingExpired === 'boolean' ? { pairingExpired: body.pairingExpired } : {}),
+    ...(typeof body.pairingState === 'string' ? { pairingState: body.pairingState } : {}),
+    ...(typeof body.pairingLifecycleState === 'string'
+      ? { pairingLifecycleState: body.pairingLifecycleState }
+      : {}),
+    ...(typeof body.errorCode === 'string' ? { errorCode: body.errorCode } : {}),
+    ...(typeof body.bootstrapCodeAvailable === 'boolean'
+      ? { bootstrapCodeAvailable: body.bootstrapCodeAvailable }
+      : {}),
+    ...(typeof body.localPairingForgotten === 'boolean'
+      ? { localPairingForgotten: body.localPairingForgotten }
+      : {}),
+    ...(typeof body.workerRevocationUnconfirmed === 'boolean'
+      ? { workerRevocationUnconfirmed: body.workerRevocationUnconfirmed }
+      : {}),
+    ...(typeof body.workerRevocationWarning === 'string'
+      ? { workerRevocationWarning: body.workerRevocationWarning }
+      : {}),
+    ...(typeof body.workerRevoked === 'boolean' ? { workerRevoked: body.workerRevoked } : {}),
+    ...(body.message ? { message: body.message } : {}),
+    ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+    ...(worker ? { worker } : {}),
+  };
+}
+
+export async function fetchSceneIlluminationWorkerConfig(): Promise<SceneIlluminationWorkerConfig> {
+  const response = await send('/OpenLightFX/Studio/Illumination/Worker');
+  if (!response.ok)
+    throw new SceneIlluminationApiError(
+      await responseMessage(response, 'Could not check the worker registration'),
+      response.status
+    );
+  return parseSceneIlluminationWorkerConfig(await response.json());
+}
+
+export async function startSceneIlluminationPairing(
+  baseUrl: string,
+  bootstrapCode: string,
+  reuseDurableReservation = false
+): Promise<SceneIlluminationPairing> {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(baseUrl);
+  } catch {
+    throw new Error('Enter the local worker address.');
+  }
+  const hostname = parsedUrl.hostname.toLowerCase();
+  if (
+    !['http:', 'https:'].includes(parsedUrl.protocol) ||
+    !['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname) ||
+    parsedUrl.username ||
+    parsedUrl.password ||
+    parsedUrl.pathname !== '/' ||
+    parsedUrl.search ||
+    parsedUrl.hash
+  )
+    throw new Error(
+      'This plugin version pairs only with a loopback worker URL. Remote pairing requires an authenticated TLS/VPN route and is not supported here.'
+    );
+  const code = bootstrapCode.trim();
+  if ((!code && !reuseDurableReservation) || code.length > 128)
+    throw new Error(
+      'Enter the short-lived worker pairing code unless the plugin confirms it has a protected retry copy.'
+    );
+  const response = await postJson('/OpenLightFX/Studio/Illumination/Pair', {
+    baseUrl: parsedUrl.toString().replace(/\/$/, ''),
+    bootstrapCode: code,
+  });
+  if (!response.ok)
+    throw new SceneIlluminationApiError(
+      await responseMessage(response, 'Could not start worker pairing'),
+      response.status
+    );
+  const body = await response.json();
+  const expiration = typeof body?.expiresAt === 'string' ? Date.parse(body.expiresAt) : Number.NaN;
+  if (
+    !body ||
+    typeof body.pairingId !== 'string' ||
+    !body.pairingId ||
+    typeof body.workerId !== 'string' ||
+    !body.workerId ||
+    typeof body.workerFingerprint !== 'string' ||
+    !body.workerFingerprint ||
+    !Number.isFinite(expiration) ||
+    expiration <= Date.now()
+  )
+    throw new Error('The server returned an invalid or expired worker pairing challenge.');
+  return {
+    pairingId: body.pairingId,
+    workerId: body.workerId,
+    workerFingerprint: body.workerFingerprint,
+    expiresAt: body.expiresAt,
+  };
+}
+
+export async function confirmSceneIlluminationPairing(
+  pairingId: string,
+  workerId: string,
+  workerFingerprint: string
+): Promise<SceneIlluminationPairConfirmation> {
+  if (!pairingId || !workerId || !workerFingerprint)
+    throw new Error('The displayed worker identity is required for explicit pairing confirmation.');
+  const response = await postJson(
+    `/OpenLightFX/Studio/Illumination/Pair/${encodeURIComponent(pairingId)}/Confirm`,
+    { workerId, workerFingerprint }
+  );
+  if (!response.ok)
+    throw new SceneIlluminationApiError(
+      await responseMessage(response, 'Could not confirm worker identity'),
+      response.status
+    );
+  const body = await response.json();
+  if (
+    !body ||
+    body.paired !== true ||
+    typeof body.workerId !== 'string' ||
+    typeof body.workerFingerprint !== 'string'
+  )
+    throw new Error('The server did not confirm the worker identity.');
+  return { paired: true, workerId: body.workerId, workerFingerprint: body.workerFingerprint };
+}
+
+export async function cancelSceneIlluminationPairing(
+  pairingId: string,
+  bootstrapCode?: string
+): Promise<SceneIlluminationPairCancellation> {
+  const route = `/OpenLightFX/Studio/Illumination/Pair/${encodeURIComponent(pairingId)}`;
+  const code = bootstrapCode?.trim();
+  if (bootstrapCode !== undefined && (!code || code.length > 128))
+    throw new Error('Enter the current short-lived worker bootstrap code to retry cancellation.');
+  const response = code
+    ? await postJson(`${route}/Cancel`, { bootstrapCode: code })
+    : await send(route, { method: 'DELETE' });
+  if (!response.ok)
+    throw await sceneIlluminationApiError(response, 'Could not cancel worker pairing');
+  const body = await response.json();
+  if (
+    !body ||
+    body.pairingId !== pairingId ||
+    typeof body.canceled !== 'boolean' ||
+    typeof body.workerRevoked !== 'boolean' ||
+    typeof body.errorCode !== 'string' ||
+    typeof body.message !== 'string'
+  )
+    throw new Error('The server returned an invalid pending-pairing cancellation response.');
+  return {
+    pairingId,
+    canceled: body.canceled,
+    workerRevoked: body.workerRevoked,
+    errorCode: body.errorCode,
+    message: body.message,
+  };
+}
+
+export async function revokeSceneIlluminationWorker(): Promise<void> {
+  const response = await send('/OpenLightFX/Studio/Illumination/Worker', { method: 'DELETE' });
+  if (!response.ok)
+    throw new SceneIlluminationApiError(
+      await responseMessage(response, 'Could not revoke the worker pairing'),
+      response.status
+    );
+  const body = parseSceneIlluminationWorkerConfig(await response.json());
+  if (body.configured || body.workerRevoked !== true)
+    throw new Error(
+      body.message
+        ? `${body.message} Worker revocation was not confirmed.`
+        : 'The server did not confirm worker revocation.'
+    );
+}
+
+export async function forgetSceneIlluminationWorkerLocally(): Promise<SceneIlluminationWorkerConfig> {
+  const response = await postJson('/OpenLightFX/Studio/Illumination/Worker/Forget', {
+    confirm: true,
+  });
+  if (!response.ok)
+    throw new SceneIlluminationApiError(
+      await responseMessage(response, 'Could not forget the local worker pairing'),
+      response.status
+    );
+  const status = parseSceneIlluminationWorkerConfig(await response.json());
+  if (
+    !status.localPairingForgotten ||
+    status.workerRevocationUnconfirmed !== true ||
+    status.workerRevoked !== false ||
+    status.configured ||
+    status.errorCode !== 'worker_revocation_unconfirmed'
+  )
+    throw new Error(
+      'The plugin did not confirm local-only forget with worker-side revocation explicitly unconfirmed.'
+    );
+  return status;
+}
+
+export async function fetchSceneIlluminationCapabilities(): Promise<SceneIlluminationCapabilities> {
+  const response = await send('/OpenLightFX/Studio/Illumination/Capabilities');
+  if (!response.ok)
+    throw new Error(await responseMessage(response, 'Could not check the optional LiMo worker'));
+  const body = await response.json();
+  if (
+    !body ||
+    body.protocolVersion !== 1 ||
+    typeof body.engineState !== 'string' ||
+    typeof body.canSubmit !== 'boolean'
+  )
+    throw new Error('The server returned an unsupported scene-illumination capability response.');
+  let worker: SceneIlluminationCapabilities['worker'];
+  if (body.worker !== undefined) {
+    const raw = body.worker;
+    if (
+      !raw ||
+      typeof raw.workerId !== 'string' ||
+      typeof raw.workerFingerprint !== 'string' ||
+      typeof raw.protocolVersion !== 'string' ||
+      typeof raw.name !== 'string'
+    )
+      throw new Error('The server returned an invalid scene-illumination worker identity.');
+    worker = {
+      id: raw.workerId,
+      name: raw.name,
+      fingerprint: raw.workerFingerprint,
+      protocolVersion: raw.protocolVersion,
+      ...(typeof raw.fingerprintNote === 'string' ? { fingerprintNote: raw.fingerprintNote } : {}),
+    };
+  }
+  return {
+    protocolVersion: 1,
+    engineState: body.engineState,
+    canSubmit: body.canSubmit,
+    ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+    ...(typeof body.modelManifestDigest === 'string'
+      ? { modelManifestDigest: body.modelManifestDigest }
+      : {}),
+    ...(Array.isArray(body.profiles) &&
+    body.profiles.every((profile: unknown) => typeof profile === 'string')
+      ? { profiles: body.profiles }
+      : {}),
+    ...(worker ? { worker } : {}),
+  };
+}
+
+function parseSceneIlluminationJob(body: unknown): SceneIlluminationJob | null {
+  if (!body || typeof body !== 'object') return null;
+  const job = (body as { job?: unknown }).job;
+  if (!job || typeof job !== 'object') return null;
+  const record = job as Record<string, unknown>;
+  if (
+    typeof record.id !== 'string' ||
+    !record.id ||
+    typeof record.itemId !== 'string' ||
+    typeof record.status !== 'string' ||
+    typeof record.intent !== 'string' ||
+    typeof record.resultAvailable !== 'boolean' ||
+    !Array.isArray(record.selectedScenes) ||
+    !record.selectedScenes.every(
+      (scene) =>
+        !!scene &&
+        typeof scene === 'object' &&
+        Number.isSafeInteger((scene as SceneIlluminationSelection).startMs) &&
+        Number.isSafeInteger((scene as SceneIlluminationSelection).endMs) &&
+        (scene as SceneIlluminationSelection).startMs >= 0 &&
+        (scene as SceneIlluminationSelection).endMs > (scene as SceneIlluminationSelection).startMs
+    )
+  )
+    return null;
+  const progress = record.scenes;
+  if (!progress || typeof progress !== 'object') return null;
+  const counts = progress as Record<string, unknown>;
+  if (![counts.total, counts.resolved, counts.unresolved].every(Number.isSafeInteger)) return null;
+  if (
+    (counts.total as number) < 0 ||
+    (counts.resolved as number) < 0 ||
+    (counts.unresolved as number) < 0
+  )
+    return null;
+  return {
+    id: record.id,
+    itemId: record.itemId,
+    status: record.status,
+    state: typeof record.state === 'string' ? record.state : record.status,
+    error: typeof record.error === 'string' ? record.error : '',
+    workerStatus: typeof record.workerStatus === 'string' ? record.workerStatus : 'unknown',
+    resultAvailable: record.resultAvailable === true,
+    scenes: {
+      total: counts.total as number,
+      resolved: counts.resolved as number,
+      unresolved: counts.unresolved as number,
+    },
+    errorCode: typeof record.errorCode === 'string' ? record.errorCode : '',
+    message: typeof record.message === 'string' ? record.message : '',
+    boundaryFingerprint:
+      typeof record.boundaryFingerprint === 'string' ? record.boundaryFingerprint : '',
+    sourceRevision: typeof record.sourceRevision === 'string' ? record.sourceRevision : '',
+    boundaryRevision: typeof record.boundaryRevision === 'string' ? record.boundaryRevision : '',
+    plannerVersion: typeof record.plannerVersion === 'string' ? record.plannerVersion : '',
+    layout: typeof record.layout === 'string' ? record.layout : '',
+    trackId: typeof record.trackId === 'string' ? record.trackId : '',
+    trackRevision: typeof record.trackRevision === 'string' ? record.trackRevision : '',
+    intent: record.intent as string,
+    createdAt: typeof record.createdAt === 'string' ? record.createdAt : '',
+    selectedScenes: record.selectedScenes as SceneIlluminationSelection[],
+  };
+}
+
+export class SceneIlluminationApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly errorCode?: string
+  ) {
+    super(message);
+    this.name = 'SceneIlluminationApiError';
+  }
+}
+
+async function sceneIlluminationApiError(
+  response: Response,
+  fallback: string
+): Promise<SceneIlluminationApiError> {
+  let body: any;
+  try {
+    body = await response.json();
+  } catch {
+    return new SceneIlluminationApiError(fallback, response.status);
+  }
+  const message =
+    typeof body?.message === 'string'
+      ? body.message
+      : typeof body?.Message === 'string'
+        ? body.Message
+        : typeof body?.ResponseStatus?.Message === 'string'
+          ? body.ResponseStatus.Message
+          : typeof body?.error === 'string'
+            ? body.error
+            : fallback;
+  const errorCode =
+    typeof body?.errorCode === 'string'
+      ? body.errorCode
+      : typeof body?.ResponseStatus?.ErrorCode === 'string'
+        ? body.ResponseStatus.ErrorCode
+        : undefined;
+  return new SceneIlluminationApiError(message, response.status, errorCode);
+}
+
+async function sceneIlluminationResponse(response: Response, fallback: string) {
+  if (!response.ok)
+    throw new SceneIlluminationApiError(await responseMessage(response, fallback), response.status);
+  const job = parseSceneIlluminationJob(await response.json());
+  if (!job) throw new Error('The server returned an invalid scene-illumination job response.');
+  return job;
+}
+
+export async function startSceneIllumination(
+  itemId: string,
+  idempotencyKey: string,
+  selectedScenes: SceneIlluminationSelection[],
+  identity: {
+    expectedSourceRevision: string;
+    expectedBoundaryRevision: string;
+    layout: string;
+    trackId: string;
+    trackRevision: string;
+    intent: 'private';
+  }
+): Promise<SceneIlluminationJob> {
+  if (selectedScenes.length < 1) throw new Error('Movie timing is unavailable.');
+  if (
+    selectedScenes.some(
+      (scene) =>
+        !Number.isSafeInteger(scene.startMs) ||
+        !Number.isSafeInteger(scene.endMs) ||
+        scene.startMs < 0 ||
+        scene.endMs <= scene.startMs
+    ) ||
+    new Set(selectedScenes.map((scene) => `${scene.startMs}:${scene.endMs}`)).size !==
+      selectedScenes.length
+  )
+    throw new Error('Selected scenes must be unique, complete, non-empty intervals.');
+  if (
+    !/^[0-9a-f]{64}$/.test(identity.expectedSourceRevision) ||
+    !/^[0-9a-f]{64}$/.test(identity.expectedBoundaryRevision)
+  )
+    throw new Error(
+      'Refresh scene detection and proxy identity before submitting selected scenes.'
+    );
+  if (
+    !identity.trackId ||
+    !identity.trackRevision ||
+    !['LAYOUT_AMBIENT', 'LAYOUT_2_0', 'LAYOUT_3_0', 'LAYOUT_5_0'].includes(identity.layout)
+  )
+    throw new Error('A valid track identity and positional layout are required.');
+  const response = await postJson(
+    `/OpenLightFX/Studio/Items/${encodeURIComponent(itemId)}/SceneIllumination`,
+    {
+      itemId,
+      idempotencyKey,
+      selectedScenes,
+      expectedSourceRevision: identity.expectedSourceRevision,
+      expectedBoundaryRevision: identity.expectedBoundaryRevision,
+      layout: identity.layout,
+      trackId: identity.trackId,
+      trackRevision: identity.trackRevision,
+      intent: identity.intent,
+    }
+  );
+  const job = await sceneIlluminationResponse(response, 'Could not start scene illumination');
+  if (
+    job.itemId !== itemId ||
+    job.trackId !== identity.trackId ||
+    job.layout !== identity.layout ||
+    job.trackRevision !== identity.trackRevision ||
+    job.intent !== identity.intent ||
+    job.sourceRevision !== identity.expectedSourceRevision ||
+    job.boundaryRevision !== identity.expectedBoundaryRevision
+  )
+    throw new Error(
+      'The server job identity does not match the submitted movie, track, layout, or source revisions.'
+    );
+  if (
+    job.selectedScenes.length !== selectedScenes.length ||
+    selectedScenes.some(
+      (selected) =>
+        !job.selectedScenes.some(
+          (accepted) => accepted.startMs === selected.startMs && accepted.endMs === selected.endMs
+        )
+    )
+  )
+    throw new Error('The server accepted a different scene selection than the one requested.');
+  return job;
+}
+
+export async function fetchSceneIllumination(jobId: string): Promise<SceneIlluminationJob> {
+  const response = await send(`/OpenLightFX/Studio/SceneIllumination/${encodeURIComponent(jobId)}`);
+  const job = await sceneIlluminationResponse(
+    response,
+    'Could not read scene-illumination progress'
+  );
+  if (job.id !== jobId) throw new Error('The server returned a different scene-illumination job.');
+  return job;
+}
+
+export async function cancelSceneIllumination(jobId: string): Promise<SceneIlluminationJob> {
+  const response = await send(
+    `/OpenLightFX/Studio/SceneIllumination/${encodeURIComponent(jobId)}`,
+    { method: 'DELETE' }
+  );
+  const job = await sceneIlluminationResponse(response, 'Could not cancel scene illumination');
+  if (job.id !== jobId) throw new Error('The server returned a different scene-illumination job.');
+  return job;
+}
+
+export async function fetchSceneIlluminationResult(
+  jobId: string
+): Promise<SceneIlluminationResultResponse> {
+  const response = await send(
+    `/OpenLightFX/Studio/SceneIllumination/${encodeURIComponent(jobId)}/Result`
+  );
+  if (!response.ok)
+    throw new Error(
+      await responseMessage(response, 'Could not load the scene-illumination review result')
+    );
+  const body = await response.json();
+  if (
+    !body ||
+    body.jobId !== jobId ||
+    typeof body.available !== 'boolean' ||
+    typeof body.errorCode !== 'string' ||
+    typeof body.message !== 'string' ||
+    (body.applyContractVersion !== undefined && body.applyContractVersion !== 1) ||
+    (body.applyEligible !== undefined && typeof body.applyEligible !== 'boolean') ||
+    !Array.isArray(body.scenes)
+  )
+    throw new Error('The scene-illumination result response is malformed.');
+  const scenes = body.scenes.map((scene: unknown) => parseSceneIlluminationReviewDraft(scene));
+  if (scenes.some((scene: SceneIlluminationReviewDraft | null) => scene === null))
+    throw new Error('The server returned an invalid scene review draft; no result can be applied.');
+  const result =
+    body.result === null || body.result === undefined
+      ? null
+      : parseSceneIlluminationReviewResult(body.result);
+  if (body.result !== null && body.result !== undefined && !result)
+    throw new Error('The server returned an invalid merged scene result; nothing can be applied.');
+  if (body.available && (!result || scenes.length === 0))
+    throw new Error('The server marked a result available without its merged track-ready payload.');
+  if (!body.available && result)
+    throw new Error('The server returned a merged result while marking it unavailable.');
+  if (result && (body.applyContractVersion !== 1 || body.applyEligible !== result.applyEligible))
+    throw new Error('The root apply authorization does not match the merged result.');
+  if (result && JSON.stringify(result.sceneDetails) !== JSON.stringify(scenes))
+    throw new Error('The top-level task drafts do not match the merged result details.');
+  return {
+    jobId,
+    ...(body.applyContractVersion === 1 ? { applyContractVersion: 1 as const } : {}),
+    ...(typeof body.applyEligible === 'boolean' ? { applyEligible: body.applyEligible } : {}),
+    available: body.available,
+    errorCode: body.errorCode,
+    message: body.message,
+    result,
+    scenes: scenes as SceneIlluminationReviewDraft[],
+  };
+}
+
 export async function fetchKeyframeGeneration(
   jobId: string,
   afterSequence: number
@@ -740,6 +1306,7 @@ async function responseMessage(response: Response, fallback: string): Promise<st
     const body = await response.json();
     if (typeof body?.message === 'string') return body.message;
     if (typeof body?.Message === 'string') return body.Message;
+    if (typeof body?.ResponseStatus?.Message === 'string') return body.ResponseStatus.Message;
     if (typeof body?.error === 'string') return body.error;
     return fallback;
   } catch {

@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test';
-import { installBackend, openFixtureEditor } from '../harness/browser';
+import { installBackend, openFixtureEditor, withBrowserResponseGates } from '../harness/browser';
 import {
   TWO_HOUR_10K_DOCUMENT,
   DOCUMENT_ONLY_MEDIA,
@@ -10,7 +10,18 @@ import { requirement } from '../harness/requirement';
 requirement(
   'ED2-008 @browser adaptive ruler ticks stay bounded, readable and viewport aligned',
   async ({ page }) => {
-    await openFixtureEditor(page, { track: trackWithNeighboringKeys('LAYOUT_5_0') });
+    const firefox = page.context().browser()?.browserType().name() === 'firefox';
+    await withBrowserResponseGates(1, async ([gate]) => {
+      await openFixtureEditor(page, {
+        track: trackWithNeighboringKeys('LAYOUT_5_0'),
+        ...(firefox ? { sceneCutsResponseGate: gate.promise } : {}),
+      });
+      if (firefox)
+        await expect(
+          page.getByText('Set up a room to preview on your lights.', { exact: true })
+        ).toBeVisible();
+      gate.release();
+    });
     const ruler = page.getByRole('slider', { name: 'Timeline ruler' });
     await page.getByRole('button', { name: 'Zoom in' }).click();
     await page.getByRole('button', { name: 'Zoom in' }).click();
@@ -55,6 +66,12 @@ requirement(
     expect(lineBox.x).toBeGreaterThanOrEqual(rulerBox.x - 1);
     expect(lineBox.x).toBeLessThan(rulerBox.x + rulerBox.width + 1);
     expect(firstLane.y).toBeGreaterThan(rulerBox.y);
+    if (firefox) {
+      await expect(page.locator('.notices .notice p')).toHaveText([
+        'Set up a room to preview on your lights.',
+        'No scene cuts for this movie.',
+      ]);
+    }
     await expect(page).toHaveScreenshot('editor-ruler-adaptive.png');
   }
 );
@@ -85,7 +102,32 @@ requirement('ED2-008 @browser an unbuilt proxy is not reported as processed', as
 requirement(
   'ED2-008 @browser long document renders only viewport ticks and hour-bearing labels',
   async ({ page }) => {
-    await openFixtureEditor(page, { track: TWO_HOUR_10K_DOCUMENT, media: DOCUMENT_ONLY_MEDIA });
+    const firefox = page.context().browser()?.browserType().name() === 'firefox';
+    await withBrowserResponseGates(2, async ([roomsGate, mediaInfoGate]) => {
+      if (firefox) {
+        await installBackend(page, {
+          track: TWO_HOUR_10K_DOCUMENT,
+          media: DOCUMENT_ONLY_MEDIA,
+          roomsResponseGate: roomsGate.promise,
+          mediaInfoResponseGate: mediaInfoGate.promise,
+        });
+        await page.goto('/emby/OpenLightFX/studio/?api_key=browser-test#/edit/42/proxy-fixture');
+        await expect(
+          page.getByText('No scene cuts for this movie.', { exact: true })
+        ).toBeVisible();
+        roomsGate.release();
+        await expect(
+          page.getByText('Set up a room to preview on your lights.', { exact: true })
+        ).toBeVisible();
+        mediaInfoGate.release();
+        await expect(page.getByRole('slider', { name: 'Timeline ruler' })).toBeVisible();
+      } else {
+        await openFixtureEditor(page, {
+          track: TWO_HOUR_10K_DOCUMENT,
+          media: DOCUMENT_ONLY_MEDIA,
+        });
+      }
+    });
     const ruler = page.getByRole('slider', { name: 'Timeline ruler' });
     await expect(ruler).toHaveAttribute('aria-valuetext', /proxy unavailable/);
     await ruler.click({ position: { x: (await ruler.boundingBox())!.width * 0.5, y: 15 } });
@@ -98,6 +140,19 @@ requirement(
       )
       .toBeGreaterThan(0);
     expect(await page.locator('.tick').count()).toBeLessThan(1000);
+    await expect(page.locator('.notices .notice p')).toHaveText(
+      firefox
+        ? [
+            'No scene cuts for this movie.',
+            'Set up a room to preview on your lights.',
+            'This document-only fixture has no playable proxy',
+          ]
+        : [
+            'Set up a room to preview on your lights.',
+            'No scene cuts for this movie.',
+            'This document-only fixture has no playable proxy',
+          ]
+    );
     await expect(page).toHaveScreenshot('editor-ruler-long-document.png');
   }
 );

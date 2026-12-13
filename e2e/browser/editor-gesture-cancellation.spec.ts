@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
-import { openFixtureEditor } from '../harness/browser';
+import {
+  expectStableNoticeStack,
+  openFixtureEditor,
+  withBrowserResponseGates,
+} from '../harness/browser';
 import { ActiveEditorPage } from '../pages/active-editor-page';
 
 test('ED2-016 @browser cancel routes and teardown discard drafts without recovery or history writes', async ({
@@ -76,7 +80,13 @@ test.describe('DPR 2 gesture geometry', () => {
   test('ED2-014 @browser marquee uses CSS pixels at DPR two after zoom pan and resize', async ({
     page,
   }) => {
-    await openFixtureEditor(page);
+    await withBrowserResponseGates(1, async ([gate]) => {
+      await openFixtureEditor(page, { sceneCutsResponseGate: gate.promise });
+      await expect(
+        page.getByText('Set up a room to preview on your lights.', { exact: true })
+      ).toBeVisible();
+      gate.release();
+    });
     await page.setViewportSize({ width: 1024, height: 768 });
     for (let index = 0; index < 3; index++)
       await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
@@ -103,6 +113,10 @@ test.describe('DPR 2 gesture geometry', () => {
     expect(Math.abs(actual.y - start.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(actual.x + actual.width - end.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(actual.y + actual.height - end.y)).toBeLessThanOrEqual(1);
+    await expectStableNoticeStack(page, [
+      'Set up a room to preview on your lights.',
+      'No scene cuts for this movie.',
+    ]);
     await expect(page.locator('.timeline')).toHaveScreenshot('marquee-dpr-two.png', {
       animations: 'disabled',
     });
